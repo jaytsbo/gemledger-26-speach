@@ -70,17 +70,15 @@ export interface AiBookkeepChatViewProps {
 export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkeepChatViewProps>(
   function AiBookkeepChatView({ isActive, onDirtyChange }, ref) {
     const { colors } = useAppTheme();
-    const {
-      settings,
-      exchangeRates,
-      baseCurrency,
-      aiChatMessages,
-      setAiChatMessages,
-      clearAiChat,
-      addTransaction,
-      batchAddTransactions,
-      callAI,
-    } = useLedgerStore();
+    const settings = useLedgerStore((s) => s.settings);
+    const exchangeRates = useLedgerStore((s) => s.exchangeRates);
+    const baseCurrency = useLedgerStore((s) => s.baseCurrency);
+    const aiChatMessages = useLedgerStore((s) => s.aiChatMessages);
+    const setAiChatMessages = useLedgerStore((s) => s.setAiChatMessages);
+    const clearAiChat = useLedgerStore((s) => s.clearAiChat);
+    const addTransaction = useLedgerStore((s) => s.addTransaction);
+    const batchAddTransactions = useLedgerStore((s) => s.batchAddTransactions);
+    const callAI = useLedgerStore((s) => s.callAI);
 
     const [aiInput, setAiInput] = useState('');
     const [attachedImage, setAttachedImage] = useState<AttachedImage | null>(null);

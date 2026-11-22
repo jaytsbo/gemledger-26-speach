@@ -324,7 +324,7 @@ function FloatingTabBar({ state, navigation }: TabBarProps) {
           },
         ]}
       >
-        <HudReticle variant="primary" />
+        <HudReticle variant="primary" inset={3} />
         <View style={styles.sideGroup}>{leftRoutes.map(renderTabButton)}</View>
 
         <View style={styles.fabSlot}>

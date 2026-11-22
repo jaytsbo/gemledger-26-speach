@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
+  Easing,
   GestureResponderEvent,
-  PanResponder,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -32,8 +34,11 @@ export interface TrendBarChartProps {
   isSingleDay?: boolean;
   filterLabel?: string | null;
   onClearFilter?: () => void;
+  /** @deprecated Tap-to-select is used instead of drag scrubbing; kept as a no-op for compatibility. */
   onScrubbingChange?: (scrubbing: boolean) => void;
   onSwipePrev?: () => void;
+  embedded?: boolean;
+  chartWidth?: number;
 }
 
 function formatCompactAxis(value: number): string {
@@ -54,38 +59,31 @@ export function TrendBarChart({
   isSingleDay = false,
   filterLabel = null,
   onClearFilter,
-  onScrubbingChange,
+  onScrubbingChange: _onScrubbingChange,
   onSwipePrev,
+  embedded = false,
+  chartWidth,
 }: TrendBarChartProps) {
   const { colors, isDark } = useAppTheme();
-  const [containerWidth, setContainerWidth] = useState(320);
+  const useNative = Platform.OS !== 'web';
+  const [measuredWidth, setMeasuredWidth] = useState(320);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [animProgress, setAnimProgress] = useState(1);
+  const chartEntryAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    let rafId: number | null = null;
-    const duration = 420;
-    const startTime = Date.now();
-    setAnimProgress(0);
-
-    const tick = () => {
-      const elapsed = Date.now() - startTime;
-      const t = Math.min(1, elapsed / duration);
-      const eased = 1 - Math.pow(1 - t, 3);
-      setAnimProgress(eased);
-      if (t < 1) {
-        rafId = requestAnimationFrame(tick);
-      }
-    };
-
-    rafId = requestAnimationFrame(tick);
+    chartEntryAnim.setValue(0);
+    const entryTiming = Animated.timing(chartEntryAnim, {
+      toValue: 1,
+      duration: 360,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: useNative,
+    });
+    entryTiming.start();
 
     return () => {
-      if (rafId !== null) {
-        cancelAnimationFrame(rafId);
-      }
+      entryTiming.stop();
     };
-  }, [data, granularity]);
+  }, [data, granularity, chartEntryAnim, useNative]);
 
   useEffect(() => {
     if (data.length === 0) {
@@ -108,13 +106,18 @@ export function TrendBarChart({
 
   const activePoint = activeIndex >= 0 ? data[activeIndex] : null;
 
+  const effectiveWidth =
+    typeof chartWidth === 'number' && Number.isFinite(chartWidth) && chartWidth > 120
+      ? chartWidth
+      : measuredWidth;
+
   const chartHeight = 196;
   const paddingTop = 16;
   const paddingBottom = 32;
   const plotHeight = chartHeight - paddingTop - paddingBottom;
   const baseLineY = paddingTop + plotHeight;
   const yAxisWidth = 44;
-  const plotWidth = Math.max(containerWidth - yAxisWidth, 180);
+  const plotWidth = Math.max(effectiveWidth - yAxisWidth, 180);
   const plotPadX = 10;
   const innerWidth = Math.max(plotWidth - plotPadX * 2, 1);
 
@@ -194,34 +197,22 @@ export function TrendBarChart({
     return set;
   }, [data, innerWidth]);
 
-  const scrubContextRef = useRef({
-    data,
-    plotPadX,
-    innerWidth,
-    onScrubbingChange,
-  });
-  scrubContextRef.current = {
-    data,
-    plotPadX,
-    innerWidth,
-    onScrubbingChange,
-  };
-
   const selectAtLocationX = (locationX: number) => {
-    const { data: pts, plotPadX: padX, innerWidth: span } = scrubContextRef.current;
-    if (!Number.isFinite(locationX) || !Number.isFinite(span) || span <= 0) return;
-    if (pts.length === 0) return;
-    if (pts.length === 1) {
-      setSelectedKey(pts[0].key);
+    if (!Number.isFinite(locationX) || !Number.isFinite(innerWidth) || innerWidth <= 0) {
       return;
     }
-    const clamped = Math.max(0, Math.min(span - 0.0001, locationX - padX));
+    if (data.length === 0) return;
+    if (data.length === 1) {
+      setSelectedKey(data[0].key);
+      return;
+    }
+    const clamped = Math.max(0, Math.min(innerWidth - 0.0001, locationX - plotPadX));
     const idx = Math.max(
       0,
-      Math.min(pts.length - 1, Math.floor((clamped / span) * pts.length)),
+      Math.min(data.length - 1, Math.floor((clamped / innerWidth) * data.length)),
     );
     if (!Number.isFinite(idx)) return;
-    const target = pts[idx];
+    const target = data[idx];
     if (target) {
       setSelectedKey(target.key);
     }
@@ -234,28 +225,14 @@ export function TrendBarChart({
     return Number.NaN;
   };
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => scrubContextRef.current.data.length > 0,
-      onMoveShouldSetPanResponder: (_, gestureState) =>
-        scrubContextRef.current.data.length > 0 &&
-        Math.abs(gestureState.dx) > Math.abs(gestureState.dy) * 0.5,
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderGrant: (evt: GestureResponderEvent) => {
-        scrubContextRef.current.onScrubbingChange?.(true);
-        selectAtLocationX(resolveEventLocationX(evt));
-      },
-      onPanResponderMove: (evt: GestureResponderEvent) => {
-        selectAtLocationX(resolveEventLocationX(evt));
-      },
-      onPanResponderRelease: () => {
-        scrubContextRef.current.onScrubbingChange?.(false);
-      },
-      onPanResponderTerminate: () => {
-        scrubContextRef.current.onScrubbingChange?.(false);
-      },
-    }),
-  ).current;
+  const handlePlotPress = (evt: GestureResponderEvent) => {
+    selectAtLocationX(resolveEventLocationX(evt));
+  };
+
+  const handleLayout = (width: number) => {
+    const w = embedded ? width : width - 32;
+    if (w > 120) setMeasuredWidth(w);
+  };
 
   const activePlotPoint =
     activeIndex >= 0 && activeIndex < plotPoints.length
@@ -273,61 +250,66 @@ export function TrendBarChart({
 
   return (
     <View
-      style={[
-        styles.card,
-        {
-          backgroundColor: colors.card,
-          borderColor: isDark ? 'rgba(139, 92, 246, 0.50)' : colors.accent,
-          shadowColor: colors.accent,
-          shadowOffset: { width: 0, height: 0 },
-          shadowOpacity: isDark ? 0.28 : 0.1,
-          shadowRadius: 16,
-          elevation: 4,
-        },
-      ]}
-      onLayout={(e) => {
-        const w = e.nativeEvent.layout.width - 32;
-        if (w > 120) setContainerWidth(w);
-      }}
-    >
-      {/* Clipped Nebula Violet Background Radial Glow & Top 2px Violet Accent Strip */}
-      <View style={[StyleSheet.absoluteFill, styles.cardBgClip]} pointerEvents="none">
-        <Svg width="100%" height="100%" preserveAspectRatio="none">
-          <Defs>
-            <RadialGradient id="trendVioletGlow" cx="50%" cy="50%" r="50%">
-              <Stop offset="0%" stopColor="#8B5CF6" stopOpacity={0.15} />
-              <Stop offset="100%" stopColor="#8B5CF6" stopOpacity={0} />
-            </RadialGradient>
-          </Defs>
-          <Circle cx="90%" cy="16%" r="120" fill="url(#trendVioletGlow)" />
-        </Svg>
-        <View style={[styles.topAccentStrip, { backgroundColor: colors.accent }]} />
-      </View>
-
-      <HudReticle variant="accent" />
-
-      {/* Header */}
-      <View style={styles.headerRow}>
-        <Text style={[styles.title, { color: colors.text }]}>{titleText}</Text>
-
-        {onSwipePrev ? (
-          <Pressable
-            onPress={onSwipePrev}
-            hitSlop={8}
-            style={({ pressed }) => [
-              styles.navBtn,
+      style={
+        embedded
+          ? styles.embeddedContainer
+          : [
+              styles.card,
               {
-                backgroundColor: colors.surfaceElevated,
-                borderColor: colors.cardBorder,
-                opacity: pressed ? 0.7 : 1,
+                backgroundColor: colors.card,
+                borderColor: isDark ? 'rgba(139, 92, 246, 0.50)' : colors.accent,
+                shadowColor: colors.accent,
+                shadowOffset: { width: 0, height: 0 },
+                shadowOpacity: isDark ? 0.28 : 0.1,
+                shadowRadius: 16,
+                elevation: 4,
               },
-            ]}
-            accessibilityLabel="切換至結構分析"
-          >
-            <ChevronLeft size={16} color={colors.primary} />
-          </Pressable>
-        ) : null}
-      </View>
+            ]
+      }
+      onLayout={(e) => handleLayout(e.nativeEvent.layout.width)}
+    >
+      {!embedded ? (
+        <>
+          {/* Clipped Nebula Violet Background Radial Glow & Top 2px Violet Accent Strip */}
+          <View style={[StyleSheet.absoluteFill, styles.cardBgClip]} pointerEvents="none">
+            <Svg width="100%" height="100%" preserveAspectRatio="none">
+              <Defs>
+                <RadialGradient id="trendVioletGlow" cx="50%" cy="50%" r="50%">
+                  <Stop offset="0%" stopColor="#8B5CF6" stopOpacity={0.15} />
+                  <Stop offset="100%" stopColor="#8B5CF6" stopOpacity={0} />
+                </RadialGradient>
+              </Defs>
+              <Circle cx="90%" cy="16%" r="120" fill="url(#trendVioletGlow)" />
+            </Svg>
+            <View style={[styles.topAccentStrip, { backgroundColor: colors.accent }]} />
+          </View>
+
+          <HudReticle variant="accent" />
+
+          {/* Header */}
+          <View style={styles.headerRow}>
+            <Text style={[styles.title, { color: colors.text }]}>{titleText}</Text>
+
+            {onSwipePrev ? (
+              <Pressable
+                onPress={onSwipePrev}
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.navBtn,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderColor: colors.cardBorder,
+                    opacity: pressed ? 0.7 : 1,
+                  },
+                ]}
+                accessibilityLabel="切換至結構分析"
+              >
+                <ChevronLeft size={16} color={colors.primary} />
+              </Pressable>
+            ) : null}
+          </View>
+        </>
+      ) : null}
 
       {filterLabel ? (
         <View style={styles.filterBannerRow}>
@@ -462,13 +444,29 @@ export function TrendBarChart({
             ))}
           </Svg>
 
-          {/* Non-scrolling Interactive SVG Plot */}
-          <View
+          {/* Tap-to-Select Interactive SVG Plot (lets horizontal swipes pass to parent pager) */}
+          <Pressable
+            onPress={handlePlotPress}
             style={{ width: plotWidth, height: chartHeight }}
-            pointerEvents="box-only"
-            {...panResponder.panHandlers}
+            accessibilityLabel="點選長條查看該時段收支"
           >
-            <Svg width={plotWidth} height={chartHeight}>
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                width: plotWidth,
+                height: chartHeight,
+                opacity: chartEntryAnim,
+                transform: [
+                  {
+                    translateY: chartEntryAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [8, 0],
+                    }),
+                  },
+                ],
+              }}
+            >
+              <Svg width={plotWidth} height={chartHeight}>
               <Defs>
                 <LinearGradient id="incomeBarGrad" x1="0" y1="0" x2="0" y2="1">
                   <Stop offset="0" stopColor={colors.income} stopOpacity={1} />
@@ -533,31 +531,27 @@ export function TrendBarChart({
                 const barOpacity = isSelected ? 1 : 0.72;
                 const incomeX = p.x - barGap / 2 - barWidth;
                 const expenseX = p.x + barGap / 2;
-                const scaledIncomeHeight = p.incomeHeight * animProgress;
-                const scaledIncomeY = baseLineY - scaledIncomeHeight;
-                const scaledExpenseHeight = p.expenseHeight * animProgress;
-                const scaledExpenseY = baseLineY - scaledExpenseHeight;
 
                 return (
                   <React.Fragment key={p.point.key}>
-                    {scaledIncomeHeight > 0 ? (
+                    {p.incomeHeight > 0 ? (
                       <Rect
                         x={incomeX}
-                        y={scaledIncomeY}
+                        y={p.incomeY}
                         width={barWidth}
-                        height={scaledIncomeHeight}
+                        height={p.incomeHeight}
                         rx={2}
                         ry={2}
                         fill="url(#incomeBarGrad)"
                         opacity={barOpacity}
                       />
                     ) : null}
-                    {scaledExpenseHeight > 0 ? (
+                    {p.expenseHeight > 0 ? (
                       <Rect
                         x={expenseX}
-                        y={scaledExpenseY}
+                        y={p.expenseY}
                         width={barWidth}
-                        height={scaledExpenseHeight}
+                        height={p.expenseHeight}
                         rx={2}
                         ry={2}
                         fill="url(#expenseBarGrad)"
@@ -597,8 +591,9 @@ export function TrendBarChart({
                   </SvgText>
                 );
               })}
-            </Svg>
-          </View>
+              </Svg>
+            </Animated.View>
+          </Pressable>
         </View>
       )}
     </View>
@@ -606,6 +601,9 @@ export function TrendBarChart({
 }
 
 const styles = StyleSheet.create({
+  embeddedContainer: {
+    width: '100%',
+  },
   card: {
     position: 'relative',
     borderRadius: HUD_RADIUS_LG,

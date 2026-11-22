@@ -35,7 +35,9 @@ export default function QuickAddModalScreen() {
   const initialModeParam: ModalMode = params.mode === 'ai' && !editId ? 'ai' : 'manual';
 
   const { colors, isDark } = useAppTheme();
-  const { transactions, initialized, initialize } = useLedgerStore();
+  const transactions = useLedgerStore((s) => s.transactions);
+  const initialized = useLedgerStore((s) => s.initialized);
+  const initialize = useLedgerStore((s) => s.initialize);
 
   const editingTransaction = useMemo(() => {
     if (!editId) return undefined;

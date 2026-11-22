@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -21,63 +21,16 @@ import Svg, {
   Rect,
   Stop,
 } from 'react-native-svg';
+import { AnimatedMoneyText } from '@/components/ui/AnimatedMoneyText';
 import { HudReticle, MONO_FONT } from '@/components/ui/HudReticle';
+import { useScreenActive } from '@/hooks/useScreenActive';
 import { useLedgerStore } from '@/store/useLedgerStore';
 import { HUD_RADIUS_LG, HUD_RETICLE_SIZE } from '@/theme/colors';
 import { useAppTheme } from '@/theme/ThemeContext';
 import { KPIStats } from '@/types/ledger';
-import { formatMoney } from '@/utils/currency';
 
 interface NetWorthHeroCardProps {
   stats: KPIStats;
-}
-
-function useCountUpNumber(targetValue: number, durationMs = 480): number {
-  const [displayValue, setDisplayValue] = useState<number>(targetValue);
-  const currentRef = useRef<number>(0);
-
-  useEffect(() => {
-    const startVal = currentRef.current;
-    const endVal = Number.isFinite(targetValue) ? targetValue : 0;
-    if (startVal === endVal) {
-      setDisplayValue(endVal);
-      return;
-    }
-    if (typeof requestAnimationFrame !== 'function') {
-      currentRef.current = endVal;
-      setDisplayValue(endVal);
-      return;
-    }
-
-    let rafId: number | null = null;
-    const startTime = Date.now();
-
-    const step = () => {
-      const elapsed = Date.now() - startTime;
-      const progress = Math.min(1, elapsed / durationMs);
-      const eased = 1 - Math.pow(1 - progress, 3);
-      const nextVal = startVal + (endVal - startVal) * eased;
-
-      if (progress < 1) {
-        currentRef.current = nextVal;
-        setDisplayValue(nextVal);
-        rafId = requestAnimationFrame(step);
-      } else {
-        currentRef.current = endVal;
-        setDisplayValue(endVal);
-      }
-    };
-
-    rafId = requestAnimationFrame(step);
-
-    return () => {
-      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(rafId);
-      }
-    };
-  }, [targetValue, durationMs]);
-
-  return displayValue;
 }
 
 export function NetWorthHeroCard({
@@ -88,10 +41,14 @@ export function NetWorthHeroCard({
   const isSyncingFX = useLedgerStore((s) => s.isSyncingFX);
   const syncExchangeRates = useLedgerStore((s) => s.syncExchangeRates);
 
-  const displayNetWorth = useCountUpNumber(stats.netWorth, 480);
+  const isActive = useScreenActive();
   const breatheAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    if (!isActive) {
+      breatheAnim.stopAnimation();
+      return;
+    }
     const useNative = Platform.OS !== 'web';
     const loop = Animated.loop(
       Animated.sequence([
@@ -113,7 +70,7 @@ export function NetWorthHeroCard({
     return () => {
       loop.stop();
     };
-  }, [breatheAnim]);
+  }, [breatheAnim, isActive]);
 
   const haloOpacity = breatheAnim.interpolate({
     inputRange: [0, 1],
@@ -255,9 +212,15 @@ export function NetWorthHeroCard({
 
       {/* Net Worth Figure */}
       <View style={styles.netWorthBlock}>
-        <Text style={styles.netWorthValue} numberOfLines={1} adjustsFontSizeToFit>
-          {formatMoney(displayNetWorth, baseCurrency, true)}
-        </Text>
+        <AnimatedMoneyText
+          value={stats.netWorth}
+          currency={baseCurrency}
+          durationMs={480}
+          useCurrencySymbol
+          style={styles.netWorthValue}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+        />
       </View>
     </View>
   );

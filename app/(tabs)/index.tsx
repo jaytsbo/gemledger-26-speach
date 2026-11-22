@@ -36,6 +36,8 @@ import { NetWorthHeroCard } from '@/components/NetWorthHeroCard';
 import { TransactionCard } from '@/components/TransactionCard';
 import { CyberNeuralBackground } from '@/components/ui/CyberNeuralBackground';
 import { HudReticle, MONO_FONT } from '@/components/ui/HudReticle';
+import { SpringPressable } from '@/components/ui/SpringPressable';
+import { useScreenActive } from '@/hooks/useScreenActive';
 import { useLedgerStore } from '@/store/useLedgerStore';
 import { HUD_RADIUS, HUD_RADIUS_LG } from '@/theme/colors';
 import { useAppTheme } from '@/theme/ThemeContext';
@@ -102,9 +104,14 @@ export default function HomeScreen() {
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [todayKey, setTodayKey] = useState(() => getLocalDateOffset(0));
   const [yesterdayKey, setYesterdayKey] = useState(() => getLocalDateOffset(-1));
+  const isActive = useScreenActive();
   const chipPulse = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
+    if (!isActive) {
+      chipPulse.stopAnimation();
+      return;
+    }
     const useNative = Platform.OS !== 'web';
     const loop = Animated.loop(
       Animated.sequence([
@@ -126,7 +133,7 @@ export default function HomeScreen() {
     return () => {
       loop.stop();
     };
-  }, [chipPulse]);
+  }, [chipPulse, isActive]);
 
   useFocusEffect(
     useCallback(() => {
@@ -219,7 +226,7 @@ export default function HomeScreen() {
     }
   };
 
-  const handleReset = () => {
+  const handleReset = useCallback(() => {
     if (Platform.OS !== 'web') {
       Haptics.selectionAsync().catch(() => {});
     }
@@ -227,12 +234,12 @@ export default function HomeScreen() {
     setTimeMode('recent');
     setSelectedTimeValue('RECENT');
     resetFilters();
-  };
+  }, [resetFilters]);
 
-  const handleOpenTimePicker = () => {
+  const handleOpenTimePicker = useCallback(() => {
     setPickerTimeTab(timeMode);
     setActivePicker('time');
-  };
+  }, [timeMode]);
 
   const handleSelectPickerOption = (value: string) => {
     if (Platform.OS !== 'web') {
@@ -329,232 +336,259 @@ export default function HomeScreen() {
     settings.categories,
   ]);
 
-  const listHeader = (
-    <View style={styles.headerContent}>
-      {/* Top App Bar */}
-      <View style={styles.topBar}>
-        <View style={styles.brandRow}>
+  const listHeader = useMemo(
+    () => (
+      <View style={styles.headerContent}>
+        {/* Top App Bar */}
+        <View style={styles.topBar}>
+          <View style={styles.brandRow}>
+            <View
+              style={[
+                styles.titleAccent,
+                { backgroundColor: colors.primary, shadowColor: colors.primary },
+              ]}
+            />
+            <Text style={[styles.brandTitle, { color: colors.text }]}>GemLedger</Text>
+            <Animated.View
+              style={[
+                styles.versionChip,
+                {
+                  backgroundColor: colors.accentBg,
+                  borderColor: colors.accent,
+                  opacity: chipPulse,
+                },
+              ]}
+            >
+              <Sparkles size={10} color={colors.accent} />
+              <Text style={[styles.versionChipText, { color: colors.accent }]}>
+                AI 26
+              </Text>
+            </Animated.View>
+          </View>
+
+          <Pressable
+            onPress={toggleTheme}
+            style={({ pressed }) => [
+              styles.themeBtn,
+              {
+                backgroundColor: colors.primaryBg,
+                borderColor: colors.primaryGlow,
+              },
+              pressed && { opacity: 0.75 },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="切換深淺色主題"
+          >
+            {isDark ? (
+              <Sun size={18} color={colors.primary} />
+            ) : (
+              <Moon size={18} color={colors.primary} />
+            )}
+          </Pressable>
+        </View>
+
+        {/* Net Worth Hero Card */}
+        <NetWorthHeroCard stats={kpiStats} />
+
+        {refreshError ? (
           <View
             style={[
-              styles.titleAccent,
-              { backgroundColor: colors.primary, shadowColor: colors.primary },
-            ]}
-          />
-          <Text style={[styles.brandTitle, { color: colors.text }]}>GemLedger</Text>
-          <Animated.View
-            style={[
-              styles.versionChip,
-              {
-                backgroundColor: colors.accentBg,
-                borderColor: colors.accent,
-                opacity: chipPulse,
-              },
+              styles.refreshErrorBanner,
+              { backgroundColor: colors.expenseBg, borderColor: colors.expense },
             ]}
           >
-            <Sparkles size={10} color={colors.accent} />
-            <Text style={[styles.versionChipText, { color: colors.accent }]}>
-              AI 26
+            <AlertTriangle size={15} color={colors.expense} />
+            <Text style={[styles.refreshErrorText, { color: colors.expense }]}>
+              {refreshError}
             </Text>
-          </Animated.View>
-        </View>
+            <Pressable onPress={() => setRefreshError(null)} hitSlop={8}>
+              <X size={15} color={colors.textMuted} />
+            </Pressable>
+          </View>
+        ) : null}
 
-        <Pressable
-          onPress={toggleTheme}
-          style={({ pressed }) => [
-            styles.themeBtn,
-            {
-              backgroundColor: colors.primaryBg,
-              borderColor: colors.primaryGlow,
-            },
-            pressed && { opacity: 0.75 },
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel="切換深淺色主題"
-        >
-          {isDark ? (
-            <Sun size={18} color={colors.primary} />
-          ) : (
-            <Moon size={18} color={colors.primary} />
-          )}
-        </Pressable>
-      </View>
-
-      {/* Net Worth Hero Card */}
-      <NetWorthHeroCard stats={kpiStats} />
-
-      {refreshError ? (
+        {/* Search Bar */}
         <View
           style={[
-            styles.refreshErrorBanner,
-            { backgroundColor: colors.expenseBg, borderColor: colors.expense },
+            styles.searchContainer,
+            {
+              backgroundColor: colors.inputBg,
+              borderColor: filters.searchQuery ? colors.primary : colors.cardBorder,
+            },
           ]}
         >
-          <AlertTriangle size={15} color={colors.expense} />
-          <Text style={[styles.refreshErrorText, { color: colors.expense }]}>
-            {refreshError}
-          </Text>
-          <Pressable onPress={() => setRefreshError(null)} hitSlop={8}>
-            <X size={15} color={colors.textMuted} />
-          </Pressable>
+          <Search
+            size={16}
+            color={filters.searchQuery ? colors.primary : colors.textMuted}
+          />
+          <TextInput
+            value={filters.searchQuery}
+            onChangeText={(text) => setFilter({ searchQuery: text })}
+            placeholder="搜尋品項、備註、帳戶或金額..."
+            placeholderTextColor={colors.textMuted}
+            style={[styles.searchInput, { color: colors.text }]}
+            returnKeyType="search"
+          />
+          {Boolean(filters.searchQuery) && (
+            <Pressable
+              onPress={() => setFilter({ searchQuery: '' })}
+              hitSlop={8}
+              accessibilityLabel="清除搜尋"
+            >
+              <X size={16} color={colors.textMuted} />
+            </Pressable>
+          )}
         </View>
-      ) : null}
 
-      {/* Search Bar */}
-      <View
-        style={[
-          styles.searchContainer,
-          {
-            backgroundColor: colors.inputBg,
-            borderColor: filters.searchQuery ? colors.primary : colors.cardBorder,
-          },
-        ]}
-      >
-        <Search
-          size={16}
-          color={filters.searchQuery ? colors.primary : colors.textMuted}
-        />
-        <TextInput
-          value={filters.searchQuery}
-          onChangeText={(text) => setFilter({ searchQuery: text })}
-          placeholder="搜尋品項、備註、帳戶或金額..."
-          placeholderTextColor={colors.textMuted}
-          style={[styles.searchInput, { color: colors.text }]}
-          returnKeyType="search"
-        />
-        {Boolean(filters.searchQuery) && (
-          <Pressable
-            onPress={() => setFilter({ searchQuery: '' })}
-            hitSlop={8}
-            accessibilityLabel="清除搜尋"
-          >
-            <X size={16} color={colors.textMuted} />
-          </Pressable>
-        )}
-      </View>
-
-      {/* Horizontal Filter Pills */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.filterPillsRow}
-      >
-        <Pressable
-          onPress={handleOpenTimePicker}
-          style={[
-            styles.filterPill,
-            {
-              backgroundColor:
-                timeMode !== 'recent' ? colors.primaryBg : colors.surface,
-              borderColor:
-                timeMode !== 'recent' ? colors.primary : colors.cardBorder,
-            },
-          ]}
+        {/* Horizontal Filter Pills */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterPillsRow}
         >
-          <Calendar
-            size={12}
-            color={timeMode !== 'recent' ? colors.primary : colors.textSecondary}
-          />
-          <Text
-            style={[
-              styles.filterPillText,
-              {
-                color: timeMode !== 'recent' ? colors.primary : colors.textSecondary,
-              },
-            ]}
-          >
-            {timePillLabel}
-          </Text>
-        </Pressable>
-
-        <Pressable
-          onPress={() => setActivePicker('account')}
-          style={[
-            styles.filterPill,
-            {
-              backgroundColor:
-                filters.account !== 'ALL' ? colors.primaryBg : colors.surface,
-              borderColor:
-                filters.account !== 'ALL' ? colors.primary : colors.cardBorder,
-            },
-          ]}
-        >
-          <Landmark
-            size={12}
-            color={filters.account !== 'ALL' ? colors.primary : colors.textSecondary}
-          />
-          <Text
-            style={[
-              styles.filterPillText,
-              {
-                color: filters.account !== 'ALL' ? colors.primary : colors.textSecondary,
-              },
-            ]}
-          >
-            {filters.account === 'ALL'
-              ? '帳戶: 全部'
-              : `${filters.account}`}
-          </Text>
-        </Pressable>
-
-        <Pressable
-          onPress={() => setActivePicker('category')}
-          style={[
-            styles.filterPill,
-            {
-              backgroundColor:
-                filters.category !== 'ALL' ? colors.primaryBg : colors.surface,
-              borderColor:
-                filters.category !== 'ALL' ? colors.primary : colors.cardBorder,
-            },
-          ]}
-        >
-          <Tag
-            size={12}
-            color={filters.category !== 'ALL' ? colors.primary : colors.textSecondary}
-          />
-          <Text
-            style={[
-              styles.filterPillText,
-              {
-                color: filters.category !== 'ALL' ? colors.primary : colors.textSecondary,
-              },
-            ]}
-          >
-            {filters.category === 'ALL'
-              ? '分類: 全部'
-              : `${filters.category}`}
-          </Text>
-        </Pressable>
-
-        {hasActiveFilters && (
-          <Pressable
-            onPress={handleReset}
+          <SpringPressable
+            onPress={handleOpenTimePicker}
+            pressedScale={0.95}
+            haptic="selection"
             style={[
               styles.filterPill,
               {
-                backgroundColor: colors.expenseBg,
-                borderColor: colors.expense,
+                backgroundColor:
+                  timeMode !== 'recent' ? colors.primaryBg : colors.surface,
+                borderColor:
+                  timeMode !== 'recent' ? colors.primary : colors.cardBorder,
               },
             ]}
           >
-            <RotateCcw size={12} color={colors.expense} />
-            <Text style={[styles.filterPillText, { color: colors.expense }]}>
-              重置篩選
+            <Calendar
+              size={12}
+              color={timeMode !== 'recent' ? colors.primary : colors.textSecondary}
+            />
+            <Text
+              style={[
+                styles.filterPillText,
+                {
+                  color: timeMode !== 'recent' ? colors.primary : colors.textSecondary,
+                },
+              ]}
+            >
+              {timePillLabel}
             </Text>
-          </Pressable>
-        )}
-      </ScrollView>
+          </SpringPressable>
 
-      {/* Timeline Section Title */}
-      <View style={styles.timelineTitleRow}>
-        <View style={styles.timelineTitleLeft}>
-          <Filter size={13} color={colors.accent} />
-          <Text style={[styles.timelineTitle, { color: colors.textSecondary }]}>
-            交易明細時間軸
-          </Text>
+          <SpringPressable
+            onPress={() => setActivePicker('account')}
+            pressedScale={0.95}
+            haptic="selection"
+            style={[
+              styles.filterPill,
+              {
+                backgroundColor:
+                  filters.account !== 'ALL' ? colors.primaryBg : colors.surface,
+                borderColor:
+                  filters.account !== 'ALL' ? colors.primary : colors.cardBorder,
+              },
+            ]}
+          >
+            <Landmark
+              size={12}
+              color={filters.account !== 'ALL' ? colors.primary : colors.textSecondary}
+            />
+            <Text
+              style={[
+                styles.filterPillText,
+                {
+                  color: filters.account !== 'ALL' ? colors.primary : colors.textSecondary,
+                },
+              ]}
+            >
+              {filters.account === 'ALL'
+                ? '帳戶: 全部'
+                : `${filters.account}`}
+            </Text>
+          </SpringPressable>
+
+          <SpringPressable
+            onPress={() => setActivePicker('category')}
+            pressedScale={0.95}
+            haptic="selection"
+            style={[
+              styles.filterPill,
+              {
+                backgroundColor:
+                  filters.category !== 'ALL' ? colors.primaryBg : colors.surface,
+                borderColor:
+                  filters.category !== 'ALL' ? colors.primary : colors.cardBorder,
+              },
+            ]}
+          >
+            <Tag
+              size={12}
+              color={filters.category !== 'ALL' ? colors.primary : colors.textSecondary}
+            />
+            <Text
+              style={[
+                styles.filterPillText,
+                {
+                  color: filters.category !== 'ALL' ? colors.primary : colors.textSecondary,
+                },
+              ]}
+            >
+              {filters.category === 'ALL'
+                ? '分類: 全部'
+                : `${filters.category}`}
+            </Text>
+          </SpringPressable>
+
+          {hasActiveFilters && (
+            <SpringPressable
+              onPress={handleReset}
+              pressedScale={0.95}
+              haptic="selection"
+              style={[
+                styles.filterPill,
+                {
+                  backgroundColor: colors.expenseBg,
+                  borderColor: colors.expense,
+                },
+              ]}
+            >
+              <RotateCcw size={12} color={colors.expense} />
+              <Text style={[styles.filterPillText, { color: colors.expense }]}>
+                重置篩選
+              </Text>
+            </SpringPressable>
+          )}
+        </ScrollView>
+
+        {/* Timeline Section Title */}
+        <View style={styles.timelineTitleRow}>
+          <View style={styles.timelineTitleLeft}>
+            <Filter size={13} color={colors.accent} />
+            <Text style={[styles.timelineTitle, { color: colors.textSecondary }]}>
+              交易明細時間軸
+            </Text>
+          </View>
         </View>
       </View>
-    </View>
+    ),
+    [
+      colors,
+      chipPulse,
+      toggleTheme,
+      isDark,
+      kpiStats,
+      refreshError,
+      filters.searchQuery,
+      filters.account,
+      filters.category,
+      setFilter,
+      handleOpenTimePicker,
+      timeMode,
+      timePillLabel,
+      hasActiveFilters,
+      handleReset,
+    ],
   );
 
   const keyExtractor = useCallback((item: Transaction, index: number) => {
@@ -641,6 +675,7 @@ export default function HomeScreen() {
             onRefresh={handleRefresh}
             tintColor={colors.primary}
             colors={[colors.primary]}
+            progressBackgroundColor={colors.surface}
           />
         }
         renderSectionHeader={renderSectionHeader}

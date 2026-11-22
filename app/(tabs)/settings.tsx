@@ -32,6 +32,7 @@ import { ImportDataModal } from '@/components/settings/ImportDataModal';
 import { FeedbackState } from '@/components/settings/settingsHelpers';
 import { CyberNeuralBackground } from '@/components/ui/CyberNeuralBackground';
 import { HudCard, MONO_FONT } from '@/components/ui/HudReticle';
+import { SpringPressable } from '@/components/ui/SpringPressable';
 import { ApiService } from '@/services/apiService';
 import { useLedgerStore } from '@/store/useLedgerStore';
 import { HUD_RADIUS } from '@/theme/colors';
@@ -76,12 +77,13 @@ function SettingRow({
 }: SettingRowProps) {
   const { colors } = useAppTheme();
   return (
-    <Pressable
+    <SpringPressable
       onPress={onPress}
-      style={({ pressed }) => [
+      pressedScale={0.98}
+      haptic="selection"
+      style={[
         styles.rowItem,
         !isLast && { borderBottomWidth: 1, borderBottomColor: colors.divider },
-        pressed && { opacity: 0.72, backgroundColor: colors.surfaceElevated },
       ]}
     >
       <View
@@ -120,7 +122,7 @@ function SettingRow({
         </View>
       ) : null}
       <ChevronRight size={16} color={danger ? colors.danger : colors.textMuted} />
-    </Pressable>
+    </SpringPressable>
   );
 }
 

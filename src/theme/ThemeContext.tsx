@@ -1,4 +1,12 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useColorScheme } from 'react-native';
 import { useLedgerStore } from '../store/useLedgerStore';
 import { DARK_COLORS, LIGHT_COLORS, ThemeColors, ThemeMode } from './colors';
@@ -82,7 +90,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {});
   }, [storeInitialized]);
 
-  const setMode = (nextMode: ThemeMode) => {
+  const setMode = useCallback((nextMode: ThemeMode) => {
     console.log(`[ThemeContext/setMode] Update - Mode:${nextMode}`);
     setModeState(nextMode);
     writeStoredThemeMode(nextMode);
@@ -96,7 +104,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     store
       .updateSettings({ themeMode: nextMode })
       .catch(() => {});
-  };
+  }, []);
 
   const isDark = useMemo(() => {
     if (mode === 'dark') return true;
@@ -104,10 +112,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     return systemScheme === 'dark';
   }, [mode, systemScheme]);
 
-  const toggleTheme = () => {
+  const toggleTheme = useCallback(() => {
     const next: ThemeMode = isDark ? 'light' : 'dark';
     setMode(next);
-  };
+  }, [isDark, setMode]);
 
   const value = useMemo<ThemeContextValue>(
     () => ({
@@ -117,7 +125,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       setMode,
       toggleTheme,
     }),
-    [mode, isDark],
+    [mode, isDark, setMode, toggleTheme],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

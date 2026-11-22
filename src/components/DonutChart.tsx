@@ -2,14 +2,17 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import {
   Animated,
   Easing,
+  GestureResponderEvent,
   Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import Svg, { Circle, G, Path } from 'react-native-svg';
 import { MONO_FONT } from './ui/HudReticle';
+import { useScreenActive } from '../hooks/useScreenActive';
 import { useAppTheme } from '../theme/ThemeContext';
 import { BreakdownStat } from '../utils/analytics';
 import { formatMoney } from '../utils/currency';
@@ -75,6 +78,7 @@ export function DonutChart({
   strokeWidth = 26,
 }: DonutChartProps) {
   const { colors } = useAppTheme();
+  const isScreenActive = useScreenActive();
   const useNative = Platform.OS !== 'web';
 
   const outerSpinAnim = useRef(new Animated.Value(0)).current;
@@ -82,6 +86,12 @@ export function DonutChart({
   const sliceEntryAnim = useRef(new Animated.Value(0.88)).current;
 
   useEffect(() => {
+    if (!isScreenActive) {
+      outerSpinAnim.stopAnimation();
+      innerSpinAnim.stopAnimation();
+      return;
+    }
+
     outerSpinAnim.setValue(0);
     innerSpinAnim.setValue(0);
 
@@ -109,7 +119,7 @@ export function DonutChart({
       outerLoop.stop();
       innerLoop.stop();
     };
-  }, [outerSpinAnim, innerSpinAnim, useNative]);
+  }, [isScreenActive, outerSpinAnim, innerSpinAnim, useNative]);
 
   useEffect(() => {
     sliceEntryAnim.setValue(0.88);
@@ -185,11 +195,67 @@ export function DonutChart({
 
   const handleToggleSlice = (key: string) => {
     if (!onSelectKey) return;
-    onSelectKey(selectedKey === key ? null : key);
+    if (Platform.OS !== 'web') {
+      Haptics.selectionAsync().catch(() => {});
+    }
+    const nextKey = selectedKey === key ? null : key;
+    console.log(`[DonutChart/selectSlice] Tap - Key:${key}, Next:${nextKey ?? 'NONE'}`);
+    onSelectKey(nextKey);
+  };
+
+  const handleRingPress = (evt: GestureResponderEvent) => {
+    if (!onSelectKey || slices.length === 0) return;
+    const native = evt.nativeEvent as unknown as {
+      locationX?: number;
+      locationY?: number;
+      offsetX?: number;
+      offsetY?: number;
+    };
+    const x = Number.isFinite(native.locationX) ? (native.locationX as number) : native.offsetX;
+    const y = Number.isFinite(native.locationY) ? (native.locationY as number) : native.offsetY;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+
+    const dx = (x as number) - center;
+    const dy = (y as number) - center;
+    const dist = Math.hypot(dx, dy);
+    const minHitRadius = Math.max(0, baseRadius - strokeWidth / 2 - 12);
+    const maxHitRadius = baseRadius + strokeWidth / 2 + 14;
+    if (dist < minHitRadius || dist > maxHitRadius) return;
+
+    if (slices.length === 1 && slices[0].isFullCircle) {
+      handleToggleSlice(slices[0].item.key);
+      return;
+    }
+
+    let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+    if (deg < -90) deg += 360;
+
+    let hit = slices.find((s) => deg >= s.startAngle && deg <= s.endAngle);
+    if (!hit) {
+      // Snap to nearest slice when tapping inside a narrow gap between slices
+      let bestDist = Infinity;
+      for (const s of slices) {
+        const dStart = Math.abs(deg - s.startAngle);
+        const dEnd = Math.abs(deg - s.endAngle);
+        const d = Math.min(dStart, dEnd);
+        if (d < bestDist) {
+          bestDist = d;
+          hit = s;
+        }
+      }
+      if (bestDist > 4) hit = undefined;
+    }
+
+    if (hit) {
+      handleToggleSlice(hit.item.key);
+    }
   };
 
   return (
-    <View style={[styles.container, { width: size, height: size }]}>
+    <Pressable
+      onPress={handleRingPress}
+      style={[styles.container, { width: size, height: size }]}
+    >
       {/* Outer rotating radar telemetry ring (0deg -> 360deg) */}
       <Animated.View
         pointerEvents="none"
@@ -236,6 +302,7 @@ export function DonutChart({
 
       {/* Animated Donut Slices & Track */}
       <Animated.View
+        pointerEvents="none"
         style={{
           width: size,
           height: size,
@@ -243,7 +310,7 @@ export function DonutChart({
           transform: [{ scale: sliceEntryAnim }],
         }}
       >
-        <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+        <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} pointerEvents="none">
           <G>
             {/* Recessed tactical track ring */}
             <Circle
@@ -258,8 +325,8 @@ export function DonutChart({
             {slices.map(({ item, startAngle, endAngle, isFullCircle }) => {
               const isSelected = selectedItem?.key === item.key;
               const isDimmed = Boolean(selectedItem) && !isSelected;
-              const activeStroke = isSelected ? strokeWidth + 5 : strokeWidth;
-              const activeRadius = isSelected ? baseRadius + 1.5 : baseRadius;
+              const activeStroke = isSelected ? strokeWidth + 6 : strokeWidth;
+              const activeRadius = isSelected ? baseRadius + 2 : baseRadius;
 
               if (isFullCircle) {
                 return (
@@ -272,7 +339,6 @@ export function DonutChart({
                     stroke={item.color}
                     strokeWidth={activeStroke}
                     strokeOpacity={isDimmed ? 0.28 : 1}
-                    onPress={() => handleToggleSlice(item.key)}
                   />
                 );
               }
@@ -286,7 +352,6 @@ export function DonutChart({
                   strokeWidth={activeStroke}
                   strokeLinecap="butt"
                   strokeOpacity={isDimmed ? 0.28 : 1}
-                  onPress={() => handleToggleSlice(item.key)}
                 />
               );
             })}
@@ -298,6 +363,9 @@ export function DonutChart({
       <Pressable
         onPress={() => {
           if (selectedKey && onSelectKey) {
+            if (Platform.OS !== 'web') {
+              Haptics.selectionAsync().catch(() => {});
+            }
             onSelectKey(null);
           }
         }}
@@ -358,7 +426,7 @@ export function DonutChart({
           </>
         )}
       </Pressable>
-    </View>
+    </Pressable>
   );
 }
 

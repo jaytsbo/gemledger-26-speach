@@ -1,8 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Animated,
-  Easing,
   Modal,
   Platform,
   Pressable,
@@ -13,7 +11,6 @@ import {
 import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Trash2 } from 'lucide-react-native';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { LedgerIcon } from '@/components/LedgerIcon';
 import { HudReticle, MONO_FONT } from '@/components/ui/HudReticle';
 import { SpringPressable } from '@/components/ui/SpringPressable';
@@ -55,26 +52,6 @@ function TransactionCardImpl({
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const isDeletingRef = useRef(false);
-
-  const mountProgress = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    const anim = Animated.timing(mountProgress, {
-      toValue: 1,
-      duration: 240,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: Platform.OS !== 'web',
-    });
-    anim.start();
-    return () => {
-      anim.stop();
-    };
-  }, [mountProgress]);
-
-  const mountTranslateY = mountProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [6, 0],
-  });
 
   const catMeta = getCategoryMeta(transaction.category);
   const accMeta = getAccountMeta(transaction.account);
@@ -172,12 +149,7 @@ function TransactionCardImpl({
     : 'rgba(109, 40, 217, 0.35)';
 
   return (
-    <Animated.View
-      style={{
-        opacity: mountProgress,
-        transform: [{ translateY: mountTranslateY }],
-      }}
-    >
+    <>
       <SpringPressable
         onPress={handlePressCard}
         pressedScale={0.98}
@@ -197,19 +169,18 @@ function TransactionCardImpl({
         accessibilityRole="button"
         accessibilityLabel={`${transaction.name} ${formattedOrig}`}
       >
-        {/* Nebula Violet Ambient Gradient Wash + Left Glowing Core Bar */}
-        <View style={StyleSheet.absoluteFill} pointerEvents="none">
-          <Svg width="100%" height="100%" preserveAspectRatio="none">
-            <Defs>
-              <LinearGradient id="txVioletWash" x1="0%" y1="0%" x2="100%" y2="100%">
-                <Stop offset="0%" stopColor={colors.accent} stopOpacity="0.10" />
-                <Stop offset="65%" stopColor={colors.accent} stopOpacity="0.02" />
-                <Stop offset="100%" stopColor={colors.accent} stopOpacity="0" />
-              </LinearGradient>
-            </Defs>
-            <Rect x="0" y="0" width="100%" height="100%" fill="url(#txVioletWash)" />
-          </Svg>
-        </View>
+        {/* Subtle Nebula Violet Tint Overlay + Left Glowing Core Bar */}
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              backgroundColor: isDark
+                ? 'rgba(139, 92, 246, 0.05)'
+                : 'rgba(109, 40, 217, 0.03)',
+            },
+          ]}
+          pointerEvents="none"
+        />
         <View
           pointerEvents="none"
           style={[
@@ -236,36 +207,32 @@ function TransactionCardImpl({
           <LedgerIcon name={catMeta.icon} size={18} color={catMeta.color} strokeWidth={2.1} />
         </View>
 
-        {/* Middle: Title, account chip, time, note */}
+        {/* Middle: Multi-line layout (Title / Account / Time & Category / Note) */}
         <View style={styles.contentCol}>
-          <View style={styles.titleRow}>
-            <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
-              {transaction.name || transaction.category}
+          <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
+            {transaction.name || transaction.category}
+          </Text>
+
+          <View
+            style={[
+              styles.accountPill,
+              {
+                backgroundColor: accMeta.bgColor,
+                borderColor: withAlphaBorder(accMeta.color, '4D'),
+              },
+            ]}
+          >
+            <View style={[styles.accountDot, { backgroundColor: accMeta.color }]} />
+            <Text style={[styles.accountText, { color: accMeta.color }]} numberOfLines={1}>
+              {transaction.account}
             </Text>
           </View>
 
-          <View style={styles.metaRow}>
-            <View
-              style={[
-                styles.accountPill,
-                {
-                  backgroundColor: accMeta.bgColor,
-                  borderColor: withAlphaBorder(accMeta.color, '4D'),
-                },
-              ]}
-            >
-              <View style={[styles.accountDot, { backgroundColor: accMeta.color }]} />
-              <Text style={[styles.accountText, { color: accMeta.color }]} numberOfLines={1}>
-                {transaction.account}
-              </Text>
-            </View>
-
-            <Text style={[styles.metaText, { color: colors.textMuted }]} numberOfLines={1}>
-              {showDate ? `${transaction.date} ` : ''}
-              {transaction.time || ''}
-              {transaction.category ? ` · ${transaction.category}` : ''}
-            </Text>
-          </View>
+          <Text style={[styles.metaText, { color: colors.textMuted }]} numberOfLines={1}>
+            {showDate ? `${transaction.date} ` : ''}
+            {transaction.time || ''}
+            {transaction.category ? ` · ${transaction.category}` : ''}
+          </Text>
 
           {Boolean(transaction.note) && (
             <Text style={[styles.noteText, { color: colors.textSecondary }]} numberOfLines={1}>
@@ -383,7 +350,7 @@ function TransactionCardImpl({
           </Pressable>
         </Modal>
       ) : null}
-    </Animated.View>
+    </>
   );
 }
 
@@ -462,22 +429,12 @@ const styles = StyleSheet.create({
     minWidth: 0,
     gap: 4,
   },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
   title: {
     fontSize: 15,
     fontWeight: '700',
   },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexWrap: 'nowrap',
-  },
   accountPill: {
+    alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
@@ -485,7 +442,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 4,
     borderWidth: 1,
-    maxWidth: 118,
+    maxWidth: '100%',
   },
   accountDot: {
     width: 5,
@@ -496,13 +453,13 @@ const styles = StyleSheet.create({
     fontFamily: MONO_FONT,
     fontSize: 10,
     fontWeight: '700',
+    flexShrink: 1,
   },
   metaText: {
     fontFamily: MONO_FONT,
     fontSize: 11,
     fontWeight: '500',
     fontVariant: ['tabular-nums'],
-    flexShrink: 1,
   },
   noteText: {
     fontSize: 11,

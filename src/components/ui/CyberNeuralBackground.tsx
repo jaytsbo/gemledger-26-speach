@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Dimensions,
@@ -9,11 +9,16 @@ import {
   View,
 } from 'react-native';
 import Svg, { Circle, Defs, Line, RadialGradient, Stop } from 'react-native-svg';
+import { useScreenActive } from '../../hooks/useScreenActive';
 import { useAppTheme } from '../../theme/ThemeContext';
 
-const NODE_COUNT = 38;
-const CONNECTION_DIST = 135;
+const WEB_NODE_COUNT = 38;
+const WEB_CONNECTION_DIST = 135;
 const MAX_SYNAPSE_PULSES = 18;
+
+const NATIVE_STATIC_NODE_COUNT = 18;
+const NATIVE_STATIC_CONNECTION_DIST = 155;
+
 const NODE_COLORS = ['#00F0FF', '#8B5CF6', '#FF2A85', '#00F59B'] as const;
 const PULSE_COLORS = ['#00F0FF', '#A855F7', '#00F59B'] as const;
 
@@ -35,27 +40,27 @@ interface SynapsePulse {
   color: string;
 }
 
-interface NativeRenderConnection {
+interface StaticNativeNode {
+  key: string;
+  x: number;
+  y: number;
+  r: number;
+  color: string;
+}
+
+interface StaticNativeConnection {
   key: string;
   x1: number;
   y1: number;
   x2: number;
   y2: number;
   stroke: string;
-  opacity: number;
+  weight: number;
 }
 
-interface NativeRenderPulse {
-  key: string;
-  cx: number;
-  cy: number;
-  color: string;
-}
-
-interface NativeRenderFrame {
-  nodes: NeuralNode[];
-  connections: NativeRenderConnection[];
-  pulses: NativeRenderPulse[];
+interface StaticNativeConstellation {
+  nodes: StaticNativeNode[];
+  connections: StaticNativeConnection[];
 }
 
 interface WebCanvas2DContext {
@@ -90,12 +95,12 @@ function createInitialNodes(width: number, height: number): NeuralNode[] {
   const safeW = Math.max(width, 320);
   const safeH = Math.max(height, 560);
   const nodes: NeuralNode[] = [];
-  for (let i = 0; i < NODE_COUNT; i++) {
+  for (let i = 0; i < WEB_NODE_COUNT; i++) {
     const speed = 0.38 + (i % 5) * 0.11;
     const angle = ((i * 137.5) % 360) * (Math.PI / 180);
     nodes.push({
-      x: ((i * 73 + 29) % 97) / 97 * safeW,
-      y: ((i * 131 + 43) % 89) / 89 * safeH,
+      x: (((i * 73 + 29) % 97) / 97) * safeW,
+      y: (((i * 131 + 43) % 89) / 89) * safeH,
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed,
       r: 2 + (i % 3),
@@ -104,6 +109,52 @@ function createInitialNodes(width: number, height: number): NeuralNode[] {
     });
   }
   return nodes;
+}
+
+function createStaticNativeConstellation(
+  width: number,
+  height: number,
+): StaticNativeConstellation {
+  const safeW = Math.max(width, 320);
+  const safeH = Math.max(height, 560);
+  const nodes: StaticNativeNode[] = [];
+
+  for (let i = 0; i < NATIVE_STATIC_NODE_COUNT; i++) {
+    nodes.push({
+      key: `sn-${i}`,
+      x: (((i * 67 + 19) % 97) / 97) * safeW,
+      y: (((i * 127 + 31) % 89) / 89) * safeH,
+      r: 1.8 + (i % 3) * 0.7,
+      color: NODE_COLORS[i % NODE_COLORS.length],
+    });
+  }
+
+  const connections: StaticNativeConnection[] = [];
+  const maxDistSq = NATIVE_STATIC_CONNECTION_DIST * NATIVE_STATIC_CONNECTION_DIST;
+
+  for (let i = 0; i < nodes.length; i++) {
+    const a = nodes[i];
+    for (let j = i + 1; j < nodes.length; j++) {
+      const b = nodes[j];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const distSq = dx * dx + dy * dy;
+      if (distSq < maxDistSq) {
+        const ratio = 1 - Math.sqrt(distSq) / NATIVE_STATIC_CONNECTION_DIST;
+        connections.push({
+          key: `sc-${i}-${j}`,
+          x1: a.x,
+          y1: a.y,
+          x2: b.x,
+          y2: b.y,
+          stroke: (i + j) % 2 === 0 ? '#00F0FF' : '#8B5CF6',
+          weight: 0.4 + 0.6 * ratio,
+        });
+      }
+    }
+  }
+
+  return { nodes, connections };
 }
 
 function stepSimulation(
@@ -150,7 +201,7 @@ function stepSimulation(
     }
     const dx = b.x - a.x;
     const dy = b.y - a.y;
-    if (dx * dx + dy * dy > CONNECTION_DIST * CONNECTION_DIST * 1.15) {
+    if (dx * dx + dy * dy > WEB_CONNECTION_DIST * WEB_CONNECTION_DIST * 1.15) {
       pulses.splice(p, 1);
     }
   }
@@ -165,7 +216,7 @@ function stepSimulation(
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const distSq = dx * dx + dy * dy;
-      if (distSq > 900 && distSq < CONNECTION_DIST * CONNECTION_DIST) {
+      if (distSq > 900 && distSq < WEB_CONNECTION_DIST * WEB_CONNECTION_DIST) {
         pulses.push({
           fromIdx: startIdx,
           toIdx: targetIdx,
@@ -181,13 +232,16 @@ function stepSimulation(
 
 export function CyberNeuralBackground(): JSX.Element {
   const { isDark } = useAppTheme();
+  const isActive = useScreenActive();
 
-  // Tri-Color Flowing Aurora Energy Clouds (4.5~6s noticeable billowing motion)
+  // Tri-Color Flowing Aurora Energy Clouds (paused automatically when screen/app is inactive)
   const aurora1Anim = useRef(new Animated.Value(0)).current;
   const aurora2Anim = useRef(new Animated.Value(0)).current;
   const aurora3Anim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    if (!isActive) return;
+
     const useNative = Platform.OS !== 'web';
 
     const loop1 = Animated.loop(
@@ -250,15 +304,17 @@ export function CyberNeuralBackground(): JSX.Element {
       loop2.stop();
       loop3.stop();
     };
-  }, [aurora1Anim, aurora2Anim, aurora3Anim]);
+  }, [aurora1Anim, aurora2Anim, aurora3Anim, isActive]);
 
-  // Web HTML5 Canvas 60fps Neural Constellation + Travelling Synapse Pulses
+  // Web HTML5 Canvas Neural Constellation + Travelling Synapse Pulses (paused when inactive)
   const webCanvasRef = useRef<WebCanvasElement | null>(null);
+  const webNodesRef = useRef<NeuralNode[] | null>(null);
+  const webPulsesRef = useRef<SynapsePulse[]>([]);
   const isDarkRef = useRef(isDark);
   isDarkRef.current = isDark;
 
   useEffect(() => {
-    if (Platform.OS !== 'web') return;
+    if (Platform.OS !== 'web' || !isActive) return;
     const canvas = webCanvasRef.current;
     if (!canvas || typeof requestAnimationFrame !== 'function') return;
 
@@ -293,8 +349,11 @@ export function CyberNeuralBackground(): JSX.Element {
 
     syncCanvasSize();
 
-    const nodes = createInitialNodes(logicalW, logicalH);
-    const pulses: SynapsePulse[] = [];
+    if (!webNodesRef.current) {
+      webNodesRef.current = createInitialNodes(logicalW, logicalH);
+    }
+    const nodes = webNodesRef.current;
+    const pulses = webPulsesRef.current;
 
     let resizeObserver: { observe(el: unknown): void; disconnect(): void } | null = null;
     if (typeof win.ResizeObserver === 'function' && canvas.parentElement) {
@@ -307,14 +366,14 @@ export function CyberNeuralBackground(): JSX.Element {
     }
 
     let rafId: number | null = null;
-    const maxDistSq = CONNECTION_DIST * CONNECTION_DIST;
+    const maxDistSq = WEB_CONNECTION_DIST * WEB_CONNECTION_DIST;
 
     const renderFrame = () => {
       const ctx = canvas.getContext('2d');
       if (ctx) {
         const dpr = Math.min(win.devicePixelRatio || 1, 2);
         const dark = isDarkRef.current;
-        const maxLineAlpha = dark ? 0.52 : 0.38;
+        const maxLineAlpha = dark ? 0.34 : 0.24;
 
         stepSimulation(nodes, pulses, logicalW, logicalH);
 
@@ -333,13 +392,13 @@ export function CyberNeuralBackground(): JSX.Element {
             const distSq = dx * dx + dy * dy;
             if (distSq < maxDistSq) {
               const dist = Math.sqrt(distSq);
-              const ratio = 1 - dist / CONNECTION_DIST;
+              const ratio = 1 - dist / WEB_CONNECTION_DIST;
               const alpha = (ratio * maxLineAlpha).toFixed(3);
               ctx.strokeStyle =
                 (i + j) % 2 === 0
                   ? `rgba(0, 240, 255, ${alpha})`
                   : `rgba(139, 92, 246, ${alpha})`;
-              ctx.lineWidth = 0.85 + ratio * 0.75;
+              ctx.lineWidth = 0.8 + ratio * 0.65;
               ctx.beginPath();
               ctx.moveTo(a.x, a.y);
               ctx.lineTo(b.x, b.y);
@@ -358,22 +417,23 @@ export function CyberNeuralBackground(): JSX.Element {
           const py = a.y + (b.y - a.y) * pulse.t;
           ctx.fillStyle = pulse.color;
           ctx.shadowColor = pulse.color;
-          ctx.shadowBlur = 12;
+          ctx.shadowBlur = 10;
+          ctx.globalAlpha = dark ? 0.78 : 0.62;
           ctx.beginPath();
-          ctx.arc(px, py, 2.8, 0, Math.PI * 2);
+          ctx.arc(px, py, 2.5, 0, Math.PI * 2);
           ctx.fill();
         }
 
-        // 3. 38 drifting glowing neural nodes
+        // 3. Drifting glowing neural nodes
         for (let i = 0; i < nodes.length; i++) {
           const n = nodes[i];
-          const pulseRadius = n.r + Math.sin(n.phase) * 0.55;
+          const pulseRadius = n.r + Math.sin(n.phase) * 0.5;
           ctx.fillStyle = n.color;
           ctx.shadowColor = n.color;
-          ctx.shadowBlur = 12;
-          ctx.globalAlpha = dark ? 0.88 : 0.72;
+          ctx.shadowBlur = 10;
+          ctx.globalAlpha = dark ? 0.68 : 0.54;
           ctx.beginPath();
-          ctx.arc(n.x, n.y, Math.max(1.6, pulseRadius), 0, Math.PI * 2);
+          ctx.arc(n.x, n.y, Math.max(1.5, pulseRadius), 0, Math.PI * 2);
           ctx.fill();
         }
 
@@ -395,103 +455,34 @@ export function CyberNeuralBackground(): JSX.Element {
         win.removeEventListener('resize', syncCanvasSize);
       }
     };
-  }, []);
+  }, [isActive]);
 
-  // Native (~30fps throttled) SVG Neural Constellation + Travelling Synapse Pulses
-  const initialDims = Dimensions.get('window');
-  const nativeSizeRef = useRef({
-    width: initialDims.width || 390,
-    height: initialDims.height || 844,
+  // Native: lightweight static low-opacity neural constellation (zero JS-thread RAF loop)
+  const [nativeSize, setNativeSize] = useState(() => {
+    const dims = Dimensions.get('window');
+    return {
+      width: dims.width || 390,
+      height: dims.height || 844,
+    };
   });
-  const [nativeFrame, setNativeFrame] = useState<NativeRenderFrame>(() => ({
-    nodes: createInitialNodes(nativeSizeRef.current.width, nativeSizeRef.current.height),
-    connections: [],
-    pulses: [],
-  }));
 
-  useEffect(() => {
+  const handleLayout = useCallback((e: LayoutChangeEvent) => {
     if (Platform.OS === 'web') return;
-    if (typeof requestAnimationFrame !== 'function') return;
-
-    const nodes = createInitialNodes(
-      nativeSizeRef.current.width,
-      nativeSizeRef.current.height,
-    );
-    const pulses: SynapsePulse[] = [];
-    const maxDistSq = CONNECTION_DIST * CONNECTION_DIST;
-
-    let rafId: number | null = null;
-    let lastTick = 0;
-
-    const tick = (timestamp: number) => {
-      if (timestamp - lastTick >= 33) {
-        lastTick = timestamp;
-        const { width, height } = nativeSizeRef.current;
-        stepSimulation(nodes, pulses, width, height);
-
-        const maxLineAlpha = isDarkRef.current ? 0.52 : 0.38;
-        const connections: NativeRenderConnection[] = [];
-        for (let i = 0; i < nodes.length; i++) {
-          const a = nodes[i];
-          for (let j = i + 1; j < nodes.length; j++) {
-            const b = nodes[j];
-            const dx = b.x - a.x;
-            const dy = b.y - a.y;
-            const distSq = dx * dx + dy * dy;
-            if (distSq < maxDistSq) {
-              const dist = Math.sqrt(distSq);
-              const ratio = 1 - dist / CONNECTION_DIST;
-              connections.push({
-                key: `${i}-${j}`,
-                x1: a.x,
-                y1: a.y,
-                x2: b.x,
-                y2: b.y,
-                stroke: (i + j) % 2 === 0 ? '#00F0FF' : '#8B5CF6',
-                opacity: Number((ratio * maxLineAlpha).toFixed(2)),
-              });
-            }
-          }
-        }
-
-        const renderPulses: NativeRenderPulse[] = [];
-        for (let p = 0; p < pulses.length; p++) {
-          const pulse = pulses[p];
-          const a = nodes[pulse.fromIdx];
-          const b = nodes[pulse.toIdx];
-          if (!a || !b) continue;
-          renderPulses.push({
-            key: `p-${p}-${pulse.fromIdx}-${pulse.toIdx}`,
-            cx: a.x + (b.x - a.x) * pulse.t,
-            cy: a.y + (b.y - a.y) * pulse.t,
-            color: pulse.color,
-          });
-        }
-
-        setNativeFrame({
-          nodes: nodes.map((n) => ({ ...n })),
-          connections,
-          pulses: renderPulses,
-        });
-      }
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
-
-    return () => {
-      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(rafId);
-      }
-    };
-  }, []);
-
-  const handleLayout = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
     if (width > 0 && height > 0) {
-      nativeSizeRef.current = { width, height };
+      setNativeSize((prev) => {
+        if (Math.abs(prev.width - width) < 2 && Math.abs(prev.height - height) < 2) {
+          return prev;
+        }
+        return { width, height };
+      });
     }
-  };
+  }, []);
+
+  const staticConstellation = useMemo<StaticNativeConstellation | null>(() => {
+    if (Platform.OS === 'web') return null;
+    return createStaticNativeConstellation(nativeSize.width, nativeSize.height);
+  }, [nativeSize.width, nativeSize.height]);
 
   // Interpolations for the 3 large flowing Aurora energy clouds
   const cloud1TranslateX = aurora1Anim.interpolate({
@@ -537,6 +528,8 @@ export function CyberNeuralBackground(): JSX.Element {
   const violetStopOpacity = isDark ? '0.45' : '0.30';
   const magentaStopOpacity = isDark ? '0.38' : '0.24';
   const emeraldStopOpacity = isDark ? '0.34' : '0.22';
+  const nativeLineOpacity = isDark ? 0.16 : 0.14;
+  const nativeNodeOpacity = isDark ? 0.30 : 0.25;
 
   return (
     <View
@@ -625,7 +618,7 @@ export function CyberNeuralBackground(): JSX.Element {
         </Svg>
       </Animated.View>
 
-      {/* Neural Network Constellation Particles + Geometric Connections + Travelling Synapse Pulses */}
+      {/* Neural Network Constellation */}
       {Platform.OS === 'web' ? (
         React.createElement('canvas', {
           ref: (el: WebCanvasElement | null) => {
@@ -640,9 +633,9 @@ export function CyberNeuralBackground(): JSX.Element {
             pointerEvents: 'none',
           },
         })
-      ) : (
+      ) : staticConstellation ? (
         <Svg width="100%" height="100%" style={StyleSheet.absoluteFill}>
-          {nativeFrame.connections.map((conn) => (
+          {staticConstellation.connections.map((conn) => (
             <Line
               key={conn.key}
               x1={conn.x1}
@@ -650,32 +643,22 @@ export function CyberNeuralBackground(): JSX.Element {
               x2={conn.x2}
               y2={conn.y2}
               stroke={conn.stroke}
-              strokeWidth={1.15}
-              strokeOpacity={conn.opacity}
+              strokeWidth={1}
+              strokeOpacity={Number((conn.weight * nativeLineOpacity).toFixed(3))}
             />
           ))}
-          {nativeFrame.pulses.map((p) => (
+          {staticConstellation.nodes.map((n) => (
             <Circle
-              key={p.key}
-              cx={p.cx}
-              cy={p.cy}
-              r={2.8}
-              fill={p.color}
-              fillOpacity={0.95}
-            />
-          ))}
-          {nativeFrame.nodes.map((n, idx) => (
-            <Circle
-              key={`node-${idx}`}
+              key={n.key}
               cx={n.x}
               cy={n.y}
               r={n.r}
               fill={n.color}
-              fillOpacity={isDark ? 0.86 : 0.72}
+              fillOpacity={nativeNodeOpacity}
             />
           ))}
         </Svg>
-      )}
+      ) : null}
     </View>
   );
 }

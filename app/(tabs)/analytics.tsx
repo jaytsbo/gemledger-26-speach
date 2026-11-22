@@ -27,6 +27,7 @@ import {
   ArrowUpRight,
   Calendar,
   Check,
+  ChevronLeft,
   ChevronRight,
   TrendingDown,
   TrendingUp,
@@ -36,10 +37,12 @@ import {
 import { DonutChart } from '../../src/components/DonutChart';
 import { LedgerIcon } from '../../src/components/LedgerIcon';
 import { TrendBarChart } from '../../src/components/TrendBarChart';
+import { AnimatedMoneyText } from '../../src/components/ui/AnimatedMoneyText';
 import { CyberNeuralBackground } from '../../src/components/ui/CyberNeuralBackground';
 import { HudReticle, MONO_FONT } from '../../src/components/ui/HudReticle';
 import { SpringPressable } from '../../src/components/ui/SpringPressable';
 import { SpringSegmentedControl } from '../../src/components/ui/SpringSegmentedControl';
+import { useScreenActive } from '../../src/hooks/useScreenActive';
 import { useLedgerStore } from '../../src/store/useLedgerStore';
 import {
   HUD_RADIUS,
@@ -91,6 +94,7 @@ export default function AnalyticsScreen() {
   const { colors, isDark } = useAppTheme();
   const { width: windowWidth } = useWindowDimensions();
   const containerWidth = Math.max(windowWidth - 32, 280);
+  const chartSlideWidth = Math.max(containerWidth - 32, 248);
 
   const transactions = useLedgerStore((s) => s.transactions);
   const settings = useLedgerStore((s) => s.settings);
@@ -122,7 +126,6 @@ export default function AnalyticsScreen() {
   const [dimension, setDimension] = useState<BreakdownDimension>('category');
   const [selectedSlice, setSelectedSlice] = useState<SelectedBreakdown>(null);
   const [activeSlide, setActiveSlide] = useState(0);
-  const [isScrubbingChart, setIsScrubbingChart] = useState(false);
   const carouselRef = useRef<ScrollView>(null);
   const scrollSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -190,14 +193,8 @@ export default function AnalyticsScreen() {
   }, [transactions, timeMode, selectedTimeValue, currentYear, currentMonth]);
 
   const kpi = useMemo(
-    () =>
-      computeKPIStats(
-        scopedTransactions,
-        baseCurrency,
-        exchangeRates,
-        transactions,
-      ),
-    [scopedTransactions, baseCurrency, exchangeRates, transactions],
+    () => computeKPIStats(scopedTransactions, baseCurrency, exchangeRates),
+    [scopedTransactions, baseCurrency, exchangeRates],
   );
 
   const breakdownStats = useMemo(
@@ -212,20 +209,15 @@ export default function AnalyticsScreen() {
     [scopedTransactions, flow, dimension, baseCurrency, exchangeRates],
   );
 
+  const isScreenActive = useScreenActive();
   const orbOpacityAnim = useRef(new Animated.Value(0.35)).current;
   const rankingBarAnim = useRef(new Animated.Value(0)).current;
-  const prevKpiRef = useRef({
-    netCashflow: 0,
-    realIncome: 0,
-    realExpense: 0,
-  });
-  const [displayKpi, setDisplayKpi] = useState(() => ({
-    netCashflow: kpi.netCashflow,
-    realIncome: kpi.realIncome,
-    realExpense: kpi.realExpense,
-  }));
 
   useEffect(() => {
+    if (!isScreenActive) {
+      orbOpacityAnim.stopAnimation();
+      return;
+    }
     const useNative = Platform.OS !== 'web';
     orbOpacityAnim.setValue(0.35);
     const loop = Animated.loop(
@@ -248,63 +240,16 @@ export default function AnalyticsScreen() {
     return () => {
       loop.stop();
     };
-  }, [orbOpacityAnim]);
+  }, [isScreenActive, orbOpacityAnim]);
 
   useEffect(() => {
-    let rafId: number | null = null;
-    const duration = 480;
-    const startTime = Date.now();
-    const fromNet = prevKpiRef.current.netCashflow;
-    const fromInc = prevKpiRef.current.realIncome;
-    const fromExp = prevKpiRef.current.realExpense;
-    const toNet = kpi.netCashflow;
-    const toInc = kpi.realIncome;
-    const toExp = kpi.realExpense;
-
-    const tick = () => {
-      const elapsed = Date.now() - startTime;
-      const t = Math.min(1, elapsed / duration);
-      const eased = 1 - Math.pow(1 - t, 3);
-      const curNet = fromNet + (toNet - fromNet) * eased;
-      const curInc = fromInc + (toInc - fromInc) * eased;
-      const curExp = fromExp + (toExp - fromExp) * eased;
-      prevKpiRef.current = {
-        netCashflow: curNet,
-        realIncome: curInc,
-        realExpense: curExp,
-      };
-      setDisplayKpi({
-        netCashflow: curNet,
-        realIncome: curInc,
-        realExpense: curExp,
-      });
-      if (t < 1) {
-        rafId = requestAnimationFrame(tick);
-      } else {
-        prevKpiRef.current = {
-          netCashflow: toNet,
-          realIncome: toInc,
-          realExpense: toExp,
-        };
-      }
-    };
-
-    rafId = requestAnimationFrame(tick);
-
-    return () => {
-      if (rafId !== null) {
-        cancelAnimationFrame(rafId);
-      }
-    };
-  }, [kpi.netCashflow, kpi.realIncome, kpi.realExpense]);
-
-  useEffect(() => {
+    const useNative = Platform.OS !== 'web';
     rankingBarAnim.setValue(0);
     const barTiming = Animated.timing(rankingBarAnim, {
       toValue: 1,
       duration: 450,
       easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
+      useNativeDriver: useNative,
     });
     barTiming.start();
     return () => {
@@ -464,8 +409,8 @@ export default function AnalyticsScreen() {
   );
 
   const handleJumpToSlide = (slideIndex: number) => {
-    console.log(`[AnalyticsScreen/carousel] Jump - Slide:${slideIndex}`);
-    carouselRef.current?.scrollTo({ x: slideIndex * containerWidth, animated: true });
+    console.log(`[AnalyticsScreen/carousel] Jump - Slide:${slideIndex}, Width:${chartSlideWidth}`);
+    carouselRef.current?.scrollTo({ x: slideIndex * chartSlideWidth, animated: true });
     setActiveSlide(slideIndex);
   };
 
@@ -585,17 +530,17 @@ export default function AnalyticsScreen() {
                 color={colors.primary}
                 accessibilityLabel="期間淨現金流"
               />
-              <Text
+              <AnimatedMoneyText
+                value={kpi.netCashflow}
+                currency={baseCurrency}
+                showSign
                 style={[
                   styles.netCashflowValue,
                   {
                     color: kpi.netCashflow >= 0 ? colors.income : colors.expense,
                   },
                 ]}
-              >
-                {kpi.netCashflow >= 0 ? '+' : ''}
-                {formatMoney(displayKpi.netCashflow, baseCurrency)}
-              </Text>
+              />
             </View>
             <View
               style={[
@@ -633,9 +578,12 @@ export default function AnalyticsScreen() {
                 color={colors.income}
                 accessibilityLabel="實質總收入"
               />
-              <Text style={[styles.kpiPillValue, { color: colors.income }]}>
-                +{formatMoney(displayKpi.realIncome, baseCurrency)}
-              </Text>
+              <AnimatedMoneyText
+                value={kpi.realIncome}
+                currency={baseCurrency}
+                prefix="+"
+                style={[styles.kpiPillValue, { color: colors.income }]}
+              />
             </View>
             <View
               style={[
@@ -651,36 +599,146 @@ export default function AnalyticsScreen() {
                 color={colors.expense}
                 accessibilityLabel="實質總支出"
               />
-              <Text style={[styles.kpiPillValue, { color: colors.expense }]}>
-                -{formatMoney(displayKpi.realExpense, baseCurrency)}
-              </Text>
+              <AnimatedMoneyText
+                value={kpi.realExpense}
+                currency={baseCurrency}
+                prefix="-"
+                style={[styles.kpiPillValue, { color: colors.expense }]}
+              />
             </View>
           </View>
         </View>
 
-        {/* Swipeable Chart Carousel */}
-        <View style={styles.carouselContainer}>
+        {/* Unified Lower Nebula Violet HUD Card: Fixed Controls + Embedded Chart Carousel + Fixed Breakdown Ranking */}
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: colors.card,
+              borderColor: isDark ? 'rgba(139, 92, 246, 0.50)' : colors.accent,
+              shadowColor: colors.accent,
+              shadowOffset: { width: 0, height: 0 },
+              shadowOpacity: isDark ? 0.28 : 0.1,
+              shadowRadius: 16,
+              elevation: 4,
+            },
+          ]}
+        >
+          {/* Clipped Nebula Violet Top-Right Radial Glow & 2px Top Violet Accent Strip */}
+          <View style={[StyleSheet.absoluteFill, styles.cardBgClip]} pointerEvents="none">
+            <Svg width="100%" height="100%" preserveAspectRatio="none">
+              <Defs>
+                <RadialGradient id="analyticsBreakdownVioletGlow" cx="50%" cy="50%" r="50%">
+                  <Stop offset="0%" stopColor="#8B5CF6" stopOpacity={0.15} />
+                  <Stop offset="100%" stopColor="#8B5CF6" stopOpacity={0} />
+                </RadialGradient>
+              </Defs>
+              <Circle cx="90%" cy="14%" r="125" fill="url(#analyticsBreakdownVioletGlow)" />
+            </Svg>
+            <View style={[styles.topAccentStrip, { backgroundColor: colors.accent }]} />
+          </View>
+
+          <HudReticle variant="accent" />
+
+          {/* Fixed Header Row */}
+          <View style={styles.sectionHeader}>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>
+              {activeSlide === 0
+                ? BREAKDOWN_TITLES[flow][dimension]
+                : `收支趨勢 · ${timeMode === 'day' ? '當日' : trendGranularity === 'day' ? '按日' : '按月'}`}
+            </Text>
+            <View style={styles.sectionHeaderRight}>
+              {activeSelectedKey ? (
+                <SpringPressable
+                  onPress={() => handleToggleSlice(null)}
+                  pressedScale={0.95}
+                  haptic="selection"
+                  style={[
+                    styles.clearChip,
+                    {
+                      backgroundColor: colors.primaryBg,
+                      borderColor: colors.primary,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.clearChipText, { color: colors.primary }]}>
+                    重設焦點
+                  </Text>
+                </SpringPressable>
+              ) : null}
+              <Pressable
+                onPress={() => handleJumpToSlide(activeSlide === 0 ? 1 : 0)}
+                hitSlop={8}
+                accessibilityLabel={activeSlide === 0 ? '前往收支趨勢' : '返回結構分析'}
+                style={[
+                  styles.carouselJumpBtn,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderColor: colors.cardBorder,
+                  },
+                ]}
+              >
+                {activeSlide === 0 ? (
+                  <ChevronRight size={16} color={colors.primary} />
+                ) : (
+                  <ChevronLeft size={16} color={colors.primary} />
+                )}
+              </Pressable>
+            </View>
+          </View>
+
+          {/* Fixed Dual Segmented Controls: Expense/Income × Category/Account */}
+          <View
+            style={[
+              styles.dualControlsWrap,
+              containerWidth >= 420 && styles.dualControlsRow,
+            ]}
+          >
+            <SpringSegmentedControl
+              options={flowOptions}
+              value={flow}
+              onChange={handleChangeFlow}
+              size="sm"
+              accessibilityLabel="收支類型切換"
+              style={containerWidth >= 420 ? styles.controlHalf : undefined}
+            />
+            <SpringSegmentedControl
+              options={dimensionOptions}
+              value={dimension}
+              onChange={handleChangeDimension}
+              size="sm"
+              accessibilityLabel="統計維度切換"
+              style={containerWidth >= 420 ? styles.controlHalf : undefined}
+            />
+          </View>
+
+          {/* Embedded Horizontal Chart Carousel (Slide 0: DonutChart, Slide 1: TrendBarChart) */}
           <ScrollView
             ref={carouselRef}
             horizontal
             pagingEnabled
-            scrollEnabled={!isScrubbingChart}
+            nestedScrollEnabled
             showsHorizontalScrollIndicator={false}
-            scrollEventThrottle={32}
-            onScroll={(e) => {
-              const offsetX = e.nativeEvent.contentOffset.x;
-              if (scrollSettleTimerRef.current) clearTimeout(scrollSettleTimerRef.current);
-              scrollSettleTimerRef.current = setTimeout(() => {
-                if (containerWidth <= 0) return;
-                const page = Math.max(0, Math.min(1, Math.round(offsetX / containerWidth)));
-                setActiveSlide((prev) => {
-                  if (prev !== page) {
-                    console.log(`[AnalyticsScreen/carousel] ScrollSync - Slide:${page}`);
+            style={[styles.chartCarousel, { width: chartSlideWidth }]}
+            scrollEventThrottle={Platform.OS === 'web' ? 32 : undefined}
+            onScroll={
+              Platform.OS === 'web'
+                ? (e) => {
+                    const offsetX = e.nativeEvent.contentOffset.x;
+                    if (scrollSettleTimerRef.current) clearTimeout(scrollSettleTimerRef.current);
+                    scrollSettleTimerRef.current = setTimeout(() => {
+                      if (chartSlideWidth <= 0) return;
+                      const page = Math.max(0, Math.min(1, Math.round(offsetX / chartSlideWidth)));
+                      setActiveSlide((prev) => {
+                        if (prev !== page) {
+                          console.log(`[AnalyticsScreen/carousel] ScrollSync - Slide:${page}`);
+                        }
+                        return page;
+                      });
+                    }, 90);
                   }
-                  return page;
-                });
-              }, 90);
-            }}
+                : undefined
+            }
             onMomentumScrollEnd={(e) => {
               if (scrollSettleTimerRef.current) {
                 clearTimeout(scrollSettleTimerRef.current);
@@ -688,7 +746,7 @@ export default function AnalyticsScreen() {
               }
               const page = Math.max(
                 0,
-                Math.min(1, Math.round(e.nativeEvent.contentOffset.x / containerWidth)),
+                Math.min(1, Math.round(e.nativeEvent.contentOffset.x / chartSlideWidth)),
               );
               if (page !== activeSlide) {
                 console.log(`[AnalyticsScreen/carousel] Swipe - Slide:${page}`);
@@ -696,305 +754,186 @@ export default function AnalyticsScreen() {
               }
             }}
           >
-            {/* Slide 0: Donut Chart + Breakdown Ranking Card (Lower Nebula Violet Core) */}
-            <View style={{ width: containerWidth }}>
-              <View
-                style={[
-                  styles.card,
-                  {
-                    backgroundColor: colors.card,
-                    borderColor: isDark ? 'rgba(139, 92, 246, 0.50)' : colors.accent,
-                    shadowColor: colors.accent,
-                    shadowOffset: { width: 0, height: 0 },
-                    shadowOpacity: isDark ? 0.28 : 0.1,
-                    shadowRadius: 16,
-                    elevation: 4,
-                  },
-                ]}
-              >
-                {/* Clipped Nebula Violet Top-Right Radial Glow & 2px Top Violet Accent Strip */}
-                <View style={[StyleSheet.absoluteFill, styles.cardBgClip]} pointerEvents="none">
-                  <Svg width="100%" height="100%" preserveAspectRatio="none">
-                    <Defs>
-                      <RadialGradient id="analyticsBreakdownVioletGlow" cx="50%" cy="50%" r="50%">
-                        <Stop offset="0%" stopColor="#8B5CF6" stopOpacity={0.15} />
-                        <Stop offset="100%" stopColor="#8B5CF6" stopOpacity={0} />
-                      </RadialGradient>
-                    </Defs>
-                    <Circle cx="90%" cy="14%" r="125" fill="url(#analyticsBreakdownVioletGlow)" />
-                  </Svg>
-                  <View style={[styles.topAccentStrip, { backgroundColor: colors.accent }]} />
-                </View>
-
-                <HudReticle variant="accent" />
-
-                <View style={styles.sectionHeader}>
-                  <Text style={[styles.cardTitle, { color: colors.text }]}>
-                    {BREAKDOWN_TITLES[flow][dimension]}
-                  </Text>
-                  <View style={styles.sectionHeaderRight}>
-                    {activeSelectedKey ? (
-                      <SpringPressable
-                        onPress={() => handleToggleSlice(null)}
-                        pressedScale={0.95}
-                        haptic="selection"
-                        style={[
-                          styles.clearChip,
-                          {
-                            backgroundColor: colors.primaryBg,
-                            borderColor: colors.primary,
-                          },
-                        ]}
-                      >
-                        <Text style={[styles.clearChipText, { color: colors.primary }]}>
-                          重設焦點
-                        </Text>
-                      </SpringPressable>
-                    ) : null}
-                    <Pressable
-                      onPress={() => handleJumpToSlide(1)}
-                      hitSlop={8}
-                      accessibilityLabel="前往收支趨勢"
-                      style={[
-                        styles.carouselJumpBtn,
-                        {
-                          backgroundColor: colors.surfaceElevated,
-                          borderColor: colors.cardBorder,
-                        },
-                      ]}
-                    >
-                      <ChevronRight size={16} color={colors.primary} />
-                    </Pressable>
-                  </View>
-                </View>
-
-                {/* Dual Segmented Controls: Expense/Income × Category/Account */}
-                <View
-                  style={[
-                    styles.dualControlsWrap,
-                    containerWidth >= 420 && styles.dualControlsRow,
-                  ]}
-                >
-                  <SpringSegmentedControl
-                    options={flowOptions}
-                    value={flow}
-                    onChange={handleChangeFlow}
-                    size="sm"
-                    accessibilityLabel="收支類型切換"
-                    style={containerWidth >= 420 ? styles.controlHalf : undefined}
-                  />
-                  <SpringSegmentedControl
-                    options={dimensionOptions}
-                    value={dimension}
-                    onChange={handleChangeDimension}
-                    size="sm"
-                    accessibilityLabel="統計維度切換"
-                    style={containerWidth >= 420 ? styles.controlHalf : undefined}
-                  />
-                </View>
-
-                <View style={styles.donutWrap}>
-                  <DonutChart
-                    data={breakdownStats}
-                    totalAmount={flow === 'expense' ? kpi.realExpense : kpi.realIncome}
-                    baseCurrency={baseCurrency}
-                    centerLabel={flow === 'expense' ? '總支出' : '總收入'}
-                    unitLabel={dimension === 'category' ? '項分類' : '個帳戶'}
-                    emptyLabel={flow === 'expense' ? '尚無支出' : '尚無收入'}
-                    selectedAmountColor={flow === 'expense' ? colors.expense : colors.income}
-                    selectedKey={activeSelectedKey}
-                    onSelectKey={handleToggleSlice}
-                  />
-                </View>
-
-                {/* Slide 1 Sync Hint Banner */}
-                <SpringPressable
-                  onPress={() => handleJumpToSlide(1)}
-                  pressedScale={0.98}
-                  haptic="selection"
-                  accessibilityRole="button"
-                  accessibilityLabel="切換至趨勢圖檢視聯動結果"
-                  style={[
-                    styles.trendSyncBanner,
-                    {
-                      backgroundColor: selectedSlice
-                        ? colors.primaryBg
-                        : colors.surfaceElevated,
-                      borderColor: selectedSlice ? colors.primary : colors.cardBorder,
-                    },
-                  ]}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.trendSyncText, { color: colors.textSecondary }]}
-                  >
-                    {selectedSlice
-                      ? `趨勢聯動：僅顯示「${selectedSlice.key}」走勢`
-                      : '趨勢聯動：顯示期間內全部實質收支'}
-                  </Text>
-                  <Text style={[styles.trendSyncAction, { color: colors.primary }]}>
-                    趨勢圖 ›
-                  </Text>
-                </SpringPressable>
-
-                {/* Breakdown Ranking List */}
-                {breakdownStats.length === 0 ? (
-                  <View style={styles.emptyCategoryBox}>
-                    <Text style={[styles.emptyCategoryText, { color: colors.textMuted }]}>
-                      {`此期間內尚無實質${flow === 'expense' ? '支出' : '收入'}${dimension === 'category' ? '分類' : '帳戶'}資料`}
-                    </Text>
-                  </View>
-                ) : (
-                  <View style={styles.rankingList}>
-                    {breakdownStats.map((item, idx) => {
-                      const isSelected = activeSelectedKey === item.key;
-                      const isDimmed = Boolean(activeSelectedKey) && !isSelected;
-                      const badgeBg =
-                        dimension === 'category'
-                          ? getCategoryMeta(item.key).bgColor
-                          : getAccountMeta(item.key).bgColor;
-                      const resolvedAccountIcon =
-                        dimension === 'account'
-                          ? settings.accountIcons?.[item.key] || item.icon
-                          : item.icon;
-
-                      return (
-                        <SpringPressable
-                          key={`${dimension}-${item.key}`}
-                          pressedScale={0.98}
-                          haptic="selection"
-                          onPress={() => handleToggleSlice(isSelected ? null : item.key)}
-                          style={[
-                            styles.rankingRow,
-                            {
-                              backgroundColor: isSelected
-                                ? colors.surfaceElevated
-                                : colors.surface,
-                              borderColor: isSelected ? item.color : colors.cardBorder,
-                              opacity: isDimmed ? 0.48 : 1,
-                            },
-                          ]}
-                        >
-                          <View style={styles.rankingTop}>
-                            <View style={styles.rankingLeft}>
-                              <Text style={[styles.rankIndex, { color: colors.textMuted }]}>
-                                {String(idx + 1).padStart(2, '0')}
-                              </Text>
-                              <View
-                                style={[
-                                  styles.catIconBadge,
-                                  {
-                                    backgroundColor: badgeBg,
-                                    borderColor: `${item.color}45`,
-                                  },
-                                ]}
-                              >
-                                <LedgerIcon
-                                  name={dimension === 'category' ? item.icon : resolvedAccountIcon}
-                                  size={16}
-                                  color={item.color}
-                                />
-                              </View>
-                              <View style={styles.rankingNameCol}>
-                                <Text
-                                  numberOfLines={1}
-                                  style={[styles.catName, { color: colors.text }]}
-                                >
-                                  {item.key}
-                                </Text>
-                                <Text style={[styles.catCount, { color: colors.textMuted }]}>
-                                  {item.count} 筆交易
-                                </Text>
-                              </View>
-                            </View>
-
-                            <View style={styles.rankingRight}>
-                              <Text style={[styles.catAmount, { color: colors.text }]}>
-                                {formatMoney(item.amount, baseCurrency)}
-                              </Text>
-                              <View
-                                style={[
-                                  styles.pctPill,
-                                  {
-                                    backgroundColor: `${item.color}1F`,
-                                    borderColor: `${item.color}55`,
-                                  },
-                                ]}
-                              >
-                                <Text style={[styles.pctText, { color: item.color }]}>
-                                  {item.percentage.toFixed(1)}%
-                                </Text>
-                              </View>
-                            </View>
-                          </View>
-
-                          <View
-                            style={[
-                              styles.catBarTrack,
-                              { backgroundColor: colors.surfaceElevated },
-                            ]}
-                          >
-                            <Animated.View
-                              style={[
-                                styles.catBarFill,
-                                {
-                                  width: rankingBarAnim.interpolate({
-                                    inputRange: [0, 1],
-                                    outputRange: [
-                                      '0%',
-                                      `${Math.min(100, Math.max(2, item.percentage))}%`,
-                                    ],
-                                  }),
-                                  backgroundColor: item.color,
-                                },
-                              ]}
-                            />
-                          </View>
-                        </SpringPressable>
-                      );
-                    })}
-                  </View>
-                )}
-              </View>
+            {/* Slide 0: Donut Chart */}
+            <View style={[styles.donutWrap, { width: chartSlideWidth }]}>
+              <DonutChart
+                data={breakdownStats}
+                totalAmount={flow === 'expense' ? kpi.realExpense : kpi.realIncome}
+                baseCurrency={baseCurrency}
+                centerLabel={flow === 'expense' ? '總支出' : '總收入'}
+                unitLabel={dimension === 'category' ? '項分類' : '個帳戶'}
+                emptyLabel={flow === 'expense' ? '尚無支出' : '尚無收入'}
+                selectedAmountColor={flow === 'expense' ? colors.expense : colors.income}
+                selectedKey={activeSelectedKey}
+                onSelectKey={handleToggleSlice}
+              />
             </View>
 
-            {/* Slide 1: Trend Bar Chart */}
-            <View style={{ width: containerWidth }}>
+            {/* Slide 1: Trend Bar Chart (Embedded) */}
+            <View style={[styles.trendSlideWrap, { width: chartSlideWidth }]}>
               <TrendBarChart
+                embedded
+                chartWidth={chartSlideWidth}
                 data={trendStats}
                 granularity={trendGranularity}
                 baseCurrency={baseCurrency}
                 isSingleDay={timeMode === 'day'}
-                filterLabel={selectedSlice ? selectedSlice.key : null}
-                onClearFilter={() => handleToggleSlice(null)}
-                onScrubbingChange={setIsScrubbingChart}
-                onSwipePrev={() => {
-                  handleJumpToSlide(0);
-                }}
               />
             </View>
           </ScrollView>
 
-          {/* Tactical Pagination Indicators */}
-          <View style={styles.paginationDotsRow}>
-            {[0, 1].map((idx) => {
-              const active = activeSlide === idx;
-              return (
-                <Pressable
-                  key={idx}
-                  onPress={() => handleJumpToSlide(idx)}
-                  hitSlop={8}
-                  style={[
-                    styles.paginationDot,
-                    {
-                      width: active ? 22 : 8,
-                      backgroundColor: active ? colors.primary : colors.cardBorder,
-                    },
-                  ]}
-                />
-              );
-            })}
+          {/* Fixed Sync Hint + Pagination Dots Row */}
+          <View style={styles.syncDotsRow}>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.syncHintText,
+                { color: selectedSlice ? colors.primary : colors.textSecondary },
+              ]}
+            >
+              {selectedSlice
+                ? `焦點：${selectedSlice.key}（兩頁同步）`
+                : '左右滑動切換圖表 · 下方列表常駐聯動'}
+            </Text>
+            <View style={styles.paginationDotsRow}>
+              {[0, 1].map((idx) => {
+                const active = activeSlide === idx;
+                return (
+                  <Pressable
+                    key={idx}
+                    onPress={() => handleJumpToSlide(idx)}
+                    hitSlop={8}
+                    accessibilityLabel={idx === 0 ? '切換至結構圓餅圖' : '切換至收支趨勢圖'}
+                    style={[
+                      styles.paginationDot,
+                      {
+                        width: active ? 22 : 8,
+                        backgroundColor: active ? colors.primary : colors.cardBorder,
+                      },
+                    ]}
+                  />
+                );
+              })}
+            </View>
           </View>
+
+          {/* Divider */}
+          <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder }]} />
+
+          {/* Fixed Breakdown Ranking List */}
+          {breakdownStats.length === 0 ? (
+            <View style={styles.emptyCategoryBox}>
+              <Text style={[styles.emptyCategoryText, { color: colors.textMuted }]}>
+                {`此期間內尚無實質${flow === 'expense' ? '支出' : '收入'}${dimension === 'category' ? '分類' : '帳戶'}資料`}
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.rankingList}>
+              {breakdownStats.map((item, idx) => {
+                const isSelected = activeSelectedKey === item.key;
+                const isDimmed = Boolean(activeSelectedKey) && !isSelected;
+                const badgeBg =
+                  dimension === 'category'
+                    ? getCategoryMeta(item.key).bgColor
+                    : getAccountMeta(item.key).bgColor;
+                const resolvedAccountIcon =
+                  dimension === 'account'
+                    ? settings.accountIcons?.[item.key] || item.icon
+                    : item.icon;
+
+                return (
+                  <SpringPressable
+                    key={`${dimension}-${item.key}`}
+                    pressedScale={0.98}
+                    haptic="selection"
+                    onPress={() => handleToggleSlice(isSelected ? null : item.key)}
+                    style={[
+                      styles.rankingRow,
+                      {
+                        backgroundColor: isSelected
+                          ? colors.surfaceElevated
+                          : colors.surface,
+                        borderColor: isSelected ? item.color : colors.cardBorder,
+                        opacity: isDimmed ? 0.48 : 1,
+                      },
+                    ]}
+                  >
+                    <View style={styles.rankingTop}>
+                      <View style={styles.rankingLeft}>
+                        <Text style={[styles.rankIndex, { color: colors.textMuted }]}>
+                          {String(idx + 1).padStart(2, '0')}
+                        </Text>
+                        <View
+                          style={[
+                            styles.catIconBadge,
+                            {
+                              backgroundColor: badgeBg,
+                              borderColor: `${item.color}45`,
+                            },
+                          ]}
+                        >
+                          <LedgerIcon
+                            name={dimension === 'category' ? item.icon : resolvedAccountIcon}
+                            size={16}
+                            color={item.color}
+                          />
+                        </View>
+                        <View style={styles.rankingNameCol}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.catName, { color: colors.text }]}
+                          >
+                            {item.key}
+                          </Text>
+                          <Text style={[styles.catCount, { color: colors.textMuted }]}>
+                            {item.count} 筆交易
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.rankingRight}>
+                        <Text style={[styles.catAmount, { color: colors.text }]}>
+                          {formatMoney(item.amount, baseCurrency)}
+                        </Text>
+                        <View
+                          style={[
+                            styles.pctPill,
+                            {
+                              backgroundColor: `${item.color}1F`,
+                              borderColor: `${item.color}55`,
+                            },
+                          ]}
+                        >
+                          <Text style={[styles.pctText, { color: item.color }]}>
+                            {item.percentage.toFixed(1)}%
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+
+                    <View
+                      style={[
+                        styles.catBarTrack,
+                        { backgroundColor: colors.surfaceElevated },
+                      ]}
+                    >
+                      <Animated.View
+                        style={[
+                          styles.catBarFill,
+                          {
+                            width: `${Math.min(100, Math.max(2, item.percentage))}%`,
+                            backgroundColor: item.color,
+                            transformOrigin: 'left center',
+                            transform: [{ scaleX: rankingBarAnim }],
+                          },
+                        ]}
+                      />
+                    </View>
+                  </SpringPressable>
+                );
+              })}
+            </View>
+          )}
         </View>
       </ScrollView>
 
@@ -1246,9 +1185,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 0.3,
   },
-  carouselContainer: {
-    gap: 12,
-  },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1267,6 +1203,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  chartCarousel: {
+    alignSelf: 'center',
   },
   paginationDotsRow: {
     flexDirection: 'row',
@@ -1294,6 +1233,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  trendSlideWrap: {
+    paddingVertical: 4,
+    justifyContent: 'center',
+  },
   dualControlsWrap: {
     gap: 8,
     marginBottom: 8,
@@ -1305,26 +1248,23 @@ const styles = StyleSheet.create({
   controlHalf: {
     flex: 1,
   },
-  trendSyncBanner: {
+  syncDotsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
-    marginTop: 4,
+    gap: 10,
+    marginTop: 6,
   },
-  trendSyncText: {
+  syncHintText: {
     flex: 1,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  trendSyncAction: {
     fontFamily: MONO_FONT,
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: '600',
+  },
+  cardDivider: {
+    height: 1,
+    marginTop: 10,
+    opacity: 0.7,
   },
   rankingNameCol: {
     flex: 1,

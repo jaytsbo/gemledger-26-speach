@@ -56,15 +56,13 @@ export function ManualBookkeepView({
   onDirtyChange,
 }: ManualBookkeepViewProps) {
   const { colors } = useAppTheme();
-  const {
-    settings,
-    exchangeRates,
-    baseCurrency,
-    initialized,
-    addTransaction,
-    batchAddTransactions,
-    updateTransaction,
-  } = useLedgerStore();
+  const settings = useLedgerStore((s) => s.settings);
+  const exchangeRates = useLedgerStore((s) => s.exchangeRates);
+  const baseCurrency = useLedgerStore((s) => s.baseCurrency);
+  const initialized = useLedgerStore((s) => s.initialized);
+  const addTransaction = useLedgerStore((s) => s.addTransaction);
+  const batchAddTransactions = useLedgerStore((s) => s.batchAddTransactions);
+  const updateTransaction = useLedgerStore((s) => s.updateTransaction);
 
   const [isExpense, setIsExpense] = useState(true);
   const [expression, setExpression] = useState('0');

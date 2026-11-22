@@ -125,9 +125,17 @@ export default function WalletScreen() {
       >
         {/* Header */}
         <View style={styles.headerRow}>
-          <Text style={[styles.pageTitle, { color: colors.text }]}>
-            帳戶錢包
-          </Text>
+          <View style={styles.headerTitleWrap}>
+            <View
+              style={[
+                styles.titleAccent,
+                { backgroundColor: colors.primary, shadowColor: colors.primary },
+              ]}
+            />
+            <Text style={[styles.pageTitle, { color: colors.text }]}>
+              帳戶錢包
+            </Text>
+          </View>
         </View>
 
         {refreshError ? (
@@ -408,6 +416,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 2,
+  },
+  headerTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  titleAccent: {
+    width: 4,
+    height: 22,
+    borderRadius: 2,
   },
   pageTitle: {
     fontFamily: MONO_FONT,
