@@ -5,6 +5,7 @@ import {
   GeminiFailureCode,
 } from '../types/ledger';
 import { getLocalDateStr, getLocalTimeStr } from '../utils/dateTime';
+import { normalizeTags } from '../utils/reimbursement';
 
 export interface FallbackFailureInfo {
   code?: GeminiFailureCode;
@@ -129,6 +130,200 @@ const EXPENSE_INFERENCE_RULES: Array<[RegExp, string]> = [
  * 當 Gemini API 遭遇 503 伺服器過載、429 配額耗盡或連線異常且重試失敗時，
  * 本地解析純文字輸入，確保使用者的記帳流程完全不中斷。
  */
+const REIMBURSEMENT_PENDING_REGEX = /(代墊|幫[^，,。、\s]{0,6}墊|先墊)/;
+const REIMBURSEMENT_RECOVERY_REGEX = /(代墊回收|歸還|還錢|收回)/;
+const HASHTAG_REGEX = /#([^\s#，,、。！!？?]+)/g;
+
+function extractTagsFromMessage(msg: string): { tags: string[]; strippedMsg: string } {
+  const matches: string[] = [];
+  const strippedMsg = msg.replace(HASHTAG_REGEX, (_full, tag: string) => {
+    matches.push(tag);
+    return ' ';
+  });
+  return { tags: normalizeTags(matches), strippedMsg };
+}
+
+function matchProjectFromMessage(
+  msg: string,
+  tags: string[],
+  settings: Partial<CustomSettings>,
+): string | undefined {
+  const projects = Array.isArray(settings.projects)
+    ? settings.projects.filter((p) => p && !p.archived && p.id && p.name)
+    : [];
+  if (projects.length === 0) return undefined;
+  const sorted = [...projects].sort((a, b) => b.name.length - a.name.length);
+  const tagLowerSet = new Set(tags.map((t) => t.toLowerCase()));
+  for (const proj of sorted) {
+    if (tagLowerSet.has(proj.name.trim().toLowerCase())) {
+      return proj.id;
+    }
+  }
+  const msgLower = msg.toLowerCase();
+  for (const proj of sorted) {
+    if (msgLower.includes(proj.name.trim().toLowerCase())) {
+      return proj.id;
+    }
+  }
+  return undefined;
+}
+
+function matchCategoryForText(
+  text: string,
+  isIncome: boolean,
+  validCategories: readonly string[],
+  matchedAccount: string,
+): { category: string; isPendingReimbursement: boolean; explicitlyMatched: boolean } {
+  const isRecovery = REIMBURSEMENT_RECOVERY_REGEX.test(text);
+  const isReimbPending = !isIncome && !isRecovery && REIMBURSEMENT_PENDING_REGEX.test(text);
+
+  if (isReimbPending && validCategories.includes('代墊款')) {
+    return { category: '代墊款', isPendingReimbursement: true, explicitlyMatched: true };
+  }
+
+  let matchedCategory = isIncome
+    ? validCategories.includes('收入')
+      ? '收入'
+      : validCategories[0]
+    : validCategories.includes('食')
+      ? '食'
+      : validCategories.includes('餐飲')
+        ? '餐飲'
+        : validCategories[0];
+
+  const cleanMsgForCat = text
+    .replace(new RegExp(escapeRegExp(matchedAccount), 'gi'), '')
+    .replace(/銀行|行動支付|分行/g, '');
+
+  const sortedCategories = [...validCategories]
+    .map((c) => c.trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  let explicitCategoryMatched = false;
+  for (const cat of sortedCategories) {
+    if (cleanMsgForCat.toLowerCase().includes(cat.toLowerCase())) {
+      if (isIncome && !['收入', '投資', '代墊回收', '初始資產'].includes(cat)) {
+        continue;
+      }
+      matchedCategory = cat;
+      explicitCategoryMatched = true;
+      break;
+    }
+  }
+
+  if (!isIncome && !explicitCategoryMatched) {
+    for (const [pattern, inferredCat] of EXPENSE_INFERENCE_RULES) {
+      if (pattern.test(cleanMsgForCat) && validCategories.includes(inferredCat)) {
+        matchedCategory = inferredCat;
+        explicitCategoryMatched = true;
+        break;
+      }
+    }
+  }
+
+  const finalPending =
+    !isIncome && !isRecovery && (matchedCategory === '代墊款' || isReimbPending);
+
+  return {
+    category: matchedCategory,
+    isPendingReimbursement: finalPending,
+    explicitlyMatched: explicitCategoryMatched,
+  };
+}
+
+function tryParseSplitClauses(params: {
+  msgNoTags: string;
+  validCategories: readonly string[];
+  matchedAccount: string;
+  currency: string;
+  currentDateStr: string;
+  currentTimeStr: string;
+  tags: string[];
+  projectId?: string;
+  note: string;
+  isIncome: boolean;
+}): AIParsedDraft[] | null {
+  const {
+    msgNoTags,
+    validCategories,
+    matchedAccount,
+    currency,
+    currentDateStr,
+    currentTimeStr,
+    tags,
+    projectId,
+    note,
+    isIncome,
+  } = params;
+  if (isIncome) return null;
+
+  // Support "全聯 1000，600 食、400 幫小明代墊" and "全聯 1000 其中 600 食材 400 代墊"
+  const normalized = msgNoTags.replace(/其中|分別是|分別為/g, '，');
+  const rawClauses = normalized
+    .split(/[，,、;；\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (rawClauses.length < 3) return null;
+
+  const headerClause = rawClauses[0];
+  const detailClauses = rawClauses.slice(1);
+
+  const headerAmt = extractAmountFromMessage(headerClause);
+  let baseName = headerClause;
+  if (headerAmt?.rawToken) {
+    baseName = baseName.replace(new RegExp(escapeRegExp(headerAmt.rawToken), 'g'), '');
+  }
+  baseName = baseName
+    .replace(
+      /(jpy|usd|krw|eur|cny|gbp|hkd|sgd|thb|aud|twd|nt\$|us\$|hk\$|元|塊|日圓|日幣|美金|美元|韓元|韓幣|歐元|人民幣|英鎊|港幣|港元|新幣|新加坡幣|泰銖|澳幣|澳元|新台幣|台幣)/gi,
+      '',
+    )
+    .replace(new RegExp(escapeRegExp(matchedAccount), 'gi'), '')
+    .trim();
+
+  const parsedSlices: Array<{
+    label: string;
+    amount: number;
+    category: string;
+    isPendingReimbursement: boolean;
+  }> = [];
+
+  for (const clause of detailClauses) {
+    const amtInfo = extractAmountFromMessage(clause);
+    if (!amtInfo || amtInfo.value <= 0) return null;
+    const catRes = matchCategoryForText(clause, false, validCategories, matchedAccount);
+    if (!catRes.explicitlyMatched && !catRes.isPendingReimbursement) return null;
+    const label = clause
+      .replace(new RegExp(escapeRegExp(amtInfo.rawToken), 'g'), '')
+      .replace(/(元|塊|twd|nt\$|jpy|usd)/gi, '')
+      .trim();
+    parsedSlices.push({
+      label,
+      amount: -Math.abs(amtInfo.value),
+      category: catRes.category,
+      isPendingReimbursement: catRes.isPendingReimbursement,
+    });
+  }
+
+  if (parsedSlices.length < 2) return null;
+  const splitGroupId = `split_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+  return parsedSlices.map((slice) => ({
+    name: baseName && slice.label ? `${baseName}（${slice.label}）` : baseName || slice.label || '拆帳項目',
+    amount: slice.amount,
+    currency,
+    category: slice.category,
+    account: matchedAccount,
+    date: currentDateStr,
+    time: currentTimeStr,
+    note,
+    splitGroupId,
+    ...(tags.length > 0 ? { tags } : {}),
+    ...(projectId ? { projectId } : {}),
+    ...(slice.isPendingReimbursement ? { reimbursementStatus: 'pending' as const } : {}),
+  }));
+}
+
 export function fallbackParseTransaction(
   userMessage: string,
   settings: Partial<CustomSettings>,
@@ -155,9 +350,14 @@ export function fallbackParseTransaction(
     };
   }
 
+  // 0. 擷取 #標籤 與專案名稱
+  const { tags, strippedMsg } = extractTagsFromMessage(msg);
+  const msgWithoutTags = strippedMsg.replace(/\s+/g, ' ').trim() || msg;
+  const projectId = matchProjectFromMessage(msg, tags, settings);
+
   // 1 & 2. 解析金額數值並判斷正負號（防範 -0）
-  const isIncome = INCOME_KEYWORDS.some((kw) => msg.includes(kw));
-  const parsedAmountInfo = extractAmountFromMessage(msg);
+  const isIncome = INCOME_KEYWORDS.some((kw) => msgWithoutTags.includes(kw));
+  const parsedAmountInfo = extractAmountFromMessage(msgWithoutTags);
   const absAmount = parsedAmountInfo !== null ? Math.abs(parsedAmountInfo.value) : 100;
   const amount = absAmount === 0 ? 0 : isIncome ? absAmount : -absAmount;
 
@@ -168,7 +368,7 @@ export function fallbackParseTransaction(
     .map((a) => a.trim())
     .filter(Boolean)
     .sort((a, b) => b.length - a.length);
-  const msgLower = msg.toLowerCase();
+  const msgLower = msgWithoutTags.toLowerCase();
   let matchedAccount = validAccounts[0];
   for (const acc of sortedAccounts) {
     if (msgLower.includes(acc.toLowerCase())) {
@@ -177,67 +377,62 @@ export function fallbackParseTransaction(
     }
   }
 
-  // 4. 比對有效分類
+  // 4. 幣別判斷（預設使用 settings.baseCurrency）
+  let currency = (settings.baseCurrency || 'TWD').trim().toUpperCase() || 'TWD';
+  if (/(jpy|日圓|日幣|円)/i.test(msgWithoutTags)) currency = 'JPY';
+  else if (/(usd|美金|美元)/i.test(msgWithoutTags)) currency = 'USD';
+  else if (/(krw|韓元|韓幣)/i.test(msgWithoutTags)) currency = 'KRW';
+  else if (/(eur|歐元)/i.test(msgWithoutTags)) currency = 'EUR';
+  else if (/(cny|rmb|人民幣)/i.test(msgWithoutTags)) currency = 'CNY';
+  else if (/(gbp|英鎊)/i.test(msgWithoutTags)) currency = 'GBP';
+  else if (/(hkd|港幣|港元)/i.test(msgWithoutTags)) currency = 'HKD';
+  else if (/(sgd|新幣|新加坡幣)/i.test(msgWithoutTags)) currency = 'SGD';
+  else if (/(thb|泰銖)/i.test(msgWithoutTags)) currency = 'THB';
+  else if (/(aud|澳幣|澳元)/i.test(msgWithoutTags)) currency = 'AUD';
+  else if (/(twd|nt\$|新台幣|台幣|臺幣|新臺幣)/i.test(msgWithoutTags)) currency = 'TWD';
+
   const validCategories =
     settings.categories && settings.categories.length > 0 ? settings.categories : ['食', '收入'];
-  let matchedCategory = isIncome
-    ? validCategories.includes('收入')
-      ? '收入'
-      : validCategories[0]
-    : validCategories.includes('食')
-      ? '食'
-      : validCategories.includes('餐飲')
-        ? '餐飲'
-        : validCategories[0];
+  const fallbackNote = failureCode
+    ? `由離線規則引擎解析 (${failureCode})`
+    : '由 503 備援離線規則引擎解析';
+  const resolvedReason = failureCode ?? '503_SERVICE_UNAVAILABLE';
+  const reply = failureCode
+    ? TEXT_FALLBACK_REPLY_MAP[failureCode]
+    : DEFAULT_TEXT_FALLBACK_REPLY;
 
-  // 先扣除已識別的帳戶名稱與常見干擾詞（如「銀行」），避免「永豐銀行」中的「行」被誤判為交通分類「行」
-  const cleanMsgForCat = msg
-    .replace(new RegExp(escapeRegExp(matchedAccount), 'gi'), '')
-    .replace(/銀行|行動支付|分行/g, '');
-
-  const sortedCategories = [...validCategories]
-    .map((c) => c.trim())
-    .filter(Boolean)
-    .sort((a, b) => b.length - a.length);
-  let explicitCategoryMatched = false;
-  for (const cat of sortedCategories) {
-    if (cleanMsgForCat.toLowerCase().includes(cat.toLowerCase())) {
-      // 若已判斷為收入性質，僅接受收入/投資等相容分類覆蓋
-      if (isIncome && !['收入', '投資', '代墊回收', '初始資產'].includes(cat)) {
-        continue;
-      }
-      matchedCategory = cat;
-      explicitCategoryMatched = true;
-      break;
-    }
+  // 4b. 嘗試偵測多筆明確拆帳句型（同一個 splitGroupId）
+  const splitDrafts = tryParseSplitClauses({
+    msgNoTags: msgWithoutTags,
+    validCategories,
+    matchedAccount,
+    currency,
+    currentDateStr,
+    currentTimeStr,
+    tags,
+    projectId,
+    note: fallbackNote,
+    isIncome,
+  });
+  if (splitDrafts && splitDrafts.length >= 2) {
+    console.log(
+      `[FallbackParser/fallbackParseTransaction] SplitParsed - Reason:${resolvedReason}, Count:${splitDrafts.length}, Group:${splitDrafts[0].splitGroupId}, Tags:${tags.join(',')}, Project:${projectId ?? 'none'}`,
+    );
+    return {
+      reply,
+      parsedTransactions: splitDrafts,
+      isFallback: true,
+      fallbackReason: resolvedReason,
+      ...(failureCode ? { errorType: failureCode } : {}),
+    };
   }
 
-  // 若未直接匹配分類，根據常見消費詞性做智慧推論（不依賴「食」名稱存在）
-  if (!isIncome && !explicitCategoryMatched) {
-    for (const [pattern, inferredCat] of EXPENSE_INFERENCE_RULES) {
-      if (pattern.test(cleanMsgForCat) && validCategories.includes(inferredCat)) {
-        matchedCategory = inferredCat;
-        break;
-      }
-    }
-  }
-
-  // 5. 幣別判斷（預設使用 settings.baseCurrency）
-  let currency = (settings.baseCurrency || 'TWD').trim().toUpperCase() || 'TWD';
-  if (/(jpy|日圓|日幣|円)/i.test(msg)) currency = 'JPY';
-  else if (/(usd|美金|美元)/i.test(msg)) currency = 'USD';
-  else if (/(krw|韓元|韓幣)/i.test(msg)) currency = 'KRW';
-  else if (/(eur|歐元)/i.test(msg)) currency = 'EUR';
-  else if (/(cny|rmb|人民幣)/i.test(msg)) currency = 'CNY';
-  else if (/(gbp|英鎊)/i.test(msg)) currency = 'GBP';
-  else if (/(hkd|港幣|港元)/i.test(msg)) currency = 'HKD';
-  else if (/(sgd|新幣|新加坡幣)/i.test(msg)) currency = 'SGD';
-  else if (/(thb|泰銖)/i.test(msg)) currency = 'THB';
-  else if (/(aud|澳幣|澳元)/i.test(msg)) currency = 'AUD';
-  else if (/(twd|nt\$|新台幣|台幣|臺幣|新臺幣)/i.test(msg)) currency = 'TWD';
+  // 5. 單筆分類與代墊判定
+  const catRes = matchCategoryForText(msgWithoutTags, isIncome, validCategories, matchedAccount);
+  const matchedCategory = catRes.category;
 
   // 6. 項目名稱提煉
-  let cleanName = msg
+  let cleanName = msgWithoutTags
     .replace(/\b\d{4}[/-]\d{1,2}[/-]\d{1,2}\b/g, ' ')
     .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ');
   if (parsedAmountInfo?.rawToken) {
@@ -254,7 +449,7 @@ export function fallbackParseTransaction(
     .trim();
 
   if (!cleanName || cleanName.length < 1) {
-    cleanName = msg.slice(0, 15);
+    cleanName = msgWithoutTags.slice(0, 15);
   }
 
   const fallbackTransaction: AIParsedDraft = {
@@ -265,16 +460,14 @@ export function fallbackParseTransaction(
     account: matchedAccount,
     date: currentDateStr,
     time: currentTimeStr,
-    note: failureCode ? `由離線規則引擎解析 (${failureCode})` : '由 503 備援離線規則引擎解析',
+    note: fallbackNote,
+    ...(tags.length > 0 ? { tags } : {}),
+    ...(projectId ? { projectId } : {}),
+    ...(catRes.isPendingReimbursement ? { reimbursementStatus: 'pending' as const } : {}),
   };
 
-  const resolvedReason = failureCode ?? '503_SERVICE_UNAVAILABLE';
-  const reply = failureCode
-    ? TEXT_FALLBACK_REPLY_MAP[failureCode]
-    : DEFAULT_TEXT_FALLBACK_REPLY;
-
   console.log(
-    `[FallbackParser/fallbackParseTransaction] Parsed - Reason:${resolvedReason}, Name:${fallbackTransaction.name}, Amt:${fallbackTransaction.amount} ${fallbackTransaction.currency}, Cat:${fallbackTransaction.category}, Acc:${fallbackTransaction.account}`,
+    `[FallbackParser/fallbackParseTransaction] Parsed - Reason:${resolvedReason}, Name:${fallbackTransaction.name}, Amt:${fallbackTransaction.amount} ${fallbackTransaction.currency}, Cat:${fallbackTransaction.category}, Acc:${fallbackTransaction.account}, Tags:${tags.join(',')}, Project:${projectId ?? 'none'}, Reimb:${fallbackTransaction.reimbursementStatus ?? 'none'}`,
   );
 
   return {

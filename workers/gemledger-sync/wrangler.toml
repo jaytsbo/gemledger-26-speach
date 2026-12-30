@@ -1,0 +1,24 @@
+name = "gemledger-sync"
+main = "src/index.ts"
+compatibility_date = "2024-12-01"
+
+[vars]
+# Restrict CORS to your web app origin in production (comma-separated allowed).
+# Leave empty during local dev to allow any origin (Bearer token auth only).
+ALLOWED_ORIGIN = "https://gemledger-26.pages.dev"
+INVOICE_DOMAIN = "invoices.example.com"
+# Optional: set to enforce Google OAuth audience verification on /auth/google.
+# GOOGLE_CLIENT_ID = "your-client-id.apps.googleusercontent.com"
+# Optional: sender address for Resend magic links and deep-link base URL.
+# MAGIC_LINK_FROM = "GemLedger <noreply@invoices.example.com>"
+# MAGIC_LINK_URL_BASE = "https://gemledger-26.pages.dev/settings"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gemledger-sync-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# Required secrets (set via `wrangler secret put <NAME>`):
+# - JWT_SECRET      (required: random >= 32 bytes hex/base64 secret for HS256 JWT)
+# - RESEND_API_KEY  (optional: enables real email delivery for /auth/magic-link)

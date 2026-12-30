@@ -25,10 +25,12 @@ import {
   AIParsedDraft,
   CurrencyCode,
   ExchangeRates,
+  ProjectLedger,
   SUPPORTED_CURRENCIES,
 } from '../types/ledger';
 import { convertCurrency, formatMoney } from '../utils/currency';
 import { isValidCalendarDate, isValidClockTime } from '../utils/dateTime';
+import { normalizeTags } from '../utils/reimbursement';
 
 export interface AIDraftCardProps {
   draft: AIParsedDraft;
@@ -37,6 +39,7 @@ export interface AIDraftCardProps {
   exchangeRates: ExchangeRates;
   categories: string[];
   accounts: string[];
+  projects?: ProjectLedger[];
   isFallback?: boolean;
   fallbackReason?: string;
   modelUsed?: string;
@@ -72,6 +75,7 @@ export const AIDraftCard = React.memo(function AIDraftCard({
   exchangeRates,
   categories,
   accounts,
+  projects = [],
   isFallback = false,
   fallbackReason,
   modelUsed,
@@ -103,7 +107,24 @@ export const AIDraftCard = React.memo(function AIDraftCard({
   const [editDate, setEditDate] = useState(draft.date || '');
   const [editTime, setEditTime] = useState(draft.time || '');
   const [editNote, setEditNote] = useState(draft.note || '');
+  const [editTagsText, setEditTagsText] = useState((draft.tags || []).join(', '));
+  const [editProjectId, setEditProjectId] = useState<string | undefined>(draft.projectId);
+  const [editReimbPending, setEditReimbPending] = useState<boolean>(
+    draft.reimbursementStatus === 'pending' || (draft.category === '代墊款' && draft.amount < 0),
+  );
   const [editError, setEditError] = useState<string | null>(null);
+
+  const activeProjects = useMemo(
+    () => projects.filter((p) => p && !p.archived),
+    [projects],
+  );
+  const matchedProject = useMemo(
+    () => (draft.projectId ? projects.find((p) => p.id === draft.projectId) : undefined),
+    [draft.projectId, projects],
+  );
+  const draftTags = useMemo(() => normalizeTags(draft.tags), [draft.tags]);
+  const isReimbPending =
+    draft.reimbursementStatus === 'pending' || (draft.category === '代墊款' && draft.amount < 0);
 
   const isExpense = draft.amount <= 0;
   const catMeta = getCategoryMeta(draft.category, preset);
@@ -128,6 +149,11 @@ export const AIDraftCard = React.memo(function AIDraftCard({
     setEditDate(draft.date || '');
     setEditTime(draft.time || '');
     setEditNote(draft.note || '');
+    setEditTagsText((draft.tags || []).join(', '));
+    setEditProjectId(draft.projectId);
+    setEditReimbPending(
+      draft.reimbursementStatus === 'pending' || (draft.category === '代墊款' && draft.amount < 0),
+    );
     setEditError(null);
     setIsEditing(true);
     console.log(`[AIDraftCard/openEditor] Open - Index:${index}, Name:${draft.name}`);
@@ -152,6 +178,13 @@ export const AIDraftCard = React.memo(function AIDraftCard({
     }
 
     const signedAmount = editIsExpense ? -parsedNum : parsedNum;
+    const normalizedTags = normalizeTags(editTagsText);
+    const nextReimbStatus: 'pending' | 'settled' | undefined =
+      editIsExpense && (editReimbPending || editCategory === '代墊款')
+        ? 'pending'
+        : draft.reimbursementStatus === 'settled'
+          ? 'settled'
+          : undefined;
     const updated: AIParsedDraft = {
       ...draft,
       name: editName.trim() || draft.name || '消費項目',
@@ -162,6 +195,10 @@ export const AIDraftCard = React.memo(function AIDraftCard({
       date: cleanDate,
       time: cleanTime,
       note: editNote.trim(),
+      ...(normalizedTags.length > 0 ? { tags: normalizedTags } : { tags: undefined }),
+      ...(editProjectId ? { projectId: editProjectId } : { projectId: undefined }),
+      ...(draft.splitGroupId ? { splitGroupId: draft.splitGroupId } : {}),
+      ...(nextReimbStatus ? { reimbursementStatus: nextReimbStatus } : { reimbursementStatus: undefined }),
     };
     console.log(
       `[AIDraftCard/applyEdit] SaveDraft - Index:${index}, Name:${updated.name}, Amt:${updated.amount} ${updated.currency}, Date:${updated.date} ${updated.time}`,
@@ -351,6 +388,68 @@ export const AIDraftCard = React.memo(function AIDraftCard({
             >
               <Text style={[styles.pillText, { color: accMeta.color }]}>{draft.account}</Text>
             </View>
+            {draft.splitGroupId ? (
+              <View
+                style={[
+                  styles.pill,
+                  {
+                    backgroundColor: colors.accentBg,
+                    borderColor: colors.accent,
+                    borderRadius: isChiikawa ? 999 : radius.sm,
+                  },
+                ]}
+              >
+                <Text style={[styles.pillText, { color: colors.accent }]}>拆帳</Text>
+              </View>
+            ) : null}
+            {isReimbPending ? (
+              <View
+                style={[
+                  styles.pill,
+                  {
+                    backgroundColor: colors.warningBg,
+                    borderColor: colors.warning,
+                    borderRadius: isChiikawa ? 999 : radius.sm,
+                  },
+                ]}
+              >
+                <Text style={[styles.pillText, { color: colors.warning }]}>待收回</Text>
+              </View>
+            ) : null}
+            {matchedProject ? (
+              <View
+                style={[
+                  styles.pill,
+                  {
+                    backgroundColor: colors.primaryBg,
+                    borderColor: matchedProject.color || colors.primary,
+                    borderRadius: isChiikawa ? 999 : radius.sm,
+                  },
+                ]}
+              >
+                <View
+                  style={[styles.dot, { backgroundColor: matchedProject.color || colors.primary }]}
+                />
+                <Text style={[styles.pillText, { color: matchedProject.color || colors.primary }]}>
+                  {matchedProject.name}
+                </Text>
+              </View>
+            ) : null}
+            {draftTags.map((tag) => (
+              <View
+                key={tag}
+                style={[
+                  styles.pill,
+                  {
+                    backgroundColor: colors.chipBg,
+                    borderColor: colors.border,
+                    borderRadius: isChiikawa ? 999 : radius.sm,
+                  },
+                ]}
+              >
+                <Text style={[styles.pillText, { color: colors.textSecondary }]}>#{tag}</Text>
+              </View>
+            ))}
           </View>
         </View>
 
@@ -633,7 +732,12 @@ export const AIDraftCard = React.memo(function AIDraftCard({
                   key={cat}
                   pressedScale={0.95}
                   haptic="selection"
-                  onPress={() => setEditCategory(cat)}
+                  onPress={() => {
+                    setEditCategory(cat);
+                    if (cat === '代墊款' && editIsExpense) {
+                      setEditReimbPending(true);
+                    }
+                  }}
                   style={[
                     styles.selectChip,
                     {
@@ -677,6 +781,94 @@ export const AIDraftCard = React.memo(function AIDraftCard({
               );
             })}
           </ScrollView>
+
+          {/* #Tags Input */}
+          <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>#標籤（逗號或空白分隔）</Text>
+          <TextInput
+            value={editTagsText}
+            onChangeText={setEditTagsText}
+            placeholder="例：日本行, 拉麵"
+            placeholderTextColor={colors.textMuted}
+            style={[
+              styles.input,
+              { backgroundColor: colors.inputBg, borderColor: colors.border, color: colors.text },
+            ]}
+          />
+
+          {/* Project Chips */}
+          {activeProjects.length > 0 ? (
+            <>
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>專案帳本</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipScroll}>
+                <SpringPressable
+                  pressedScale={0.95}
+                  haptic="selection"
+                  onPress={() => setEditProjectId(undefined)}
+                  style={[
+                    styles.selectChip,
+                    {
+                      backgroundColor: !editProjectId ? colors.primaryBg : colors.surface,
+                      borderColor: !editProjectId ? colors.primary : colors.border,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.selectChipText, { color: !editProjectId ? colors.primary : colors.chipText }]}>
+                    無
+                  </Text>
+                </SpringPressable>
+                {activeProjects.map((proj) => {
+                  const selected = editProjectId === proj.id;
+                  const projColor = proj.color || colors.primary;
+                  return (
+                    <SpringPressable
+                      key={proj.id}
+                      pressedScale={0.95}
+                      haptic="selection"
+                      onPress={() => setEditProjectId(proj.id)}
+                      style={[
+                        styles.selectChip,
+                        {
+                          backgroundColor: selected ? colors.primaryBg : colors.surface,
+                          borderColor: selected ? projColor : colors.border,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.selectChipText, { color: selected ? projColor : colors.chipText }]}>
+                        {proj.name}
+                      </Text>
+                    </SpringPressable>
+                  );
+                })}
+              </ScrollView>
+            </>
+          ) : null}
+
+          {/* Pending Reimbursement Toggle */}
+          {editIsExpense ? (
+            <SpringPressable
+              pressedScale={0.97}
+              haptic="selection"
+              onPress={() => setEditReimbPending((prev) => !prev)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: editReimbPending }}
+              style={[
+                styles.typeBtn,
+                {
+                  backgroundColor: editReimbPending ? colors.warningBg : colors.surface,
+                  borderColor: editReimbPending ? colors.warning : colors.border,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.typeBtnText,
+                  { color: editReimbPending ? colors.warning : colors.textSecondary },
+                ]}
+              >
+                {editReimbPending ? '✓ 標記為待收回代墊款' : '標記為待收回代墊款'}
+              </Text>
+            </SpringPressable>
+          ) : null}
 
           {/* Note Input */}
           <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>備註</Text>

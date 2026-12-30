@@ -45,11 +45,18 @@ import {
   AIParsedDraft,
   CurrencyCode,
   ExchangeRates,
+  ProjectLedger,
   TransactionInput,
 } from '../../types/ledger';
+import {
+  AUTO_COMMIT_UNDO_DURATION_MS,
+  evaluateAutoCommitEligibility,
+  sanitizeAiAutoCommit,
+} from '../../utils/aiAutoCommit';
 import { CHIIKAWA_CHARACTERS, isMascotVisible } from '../../utils/chiikawaCompanion';
 import { AiComposerBar, AiComposerBarHandle } from './AiComposerBar';
 import { AiSkeletonDraftCard } from './AiSkeletonDraftCard';
+import { AutoCommitUndoBar } from './AutoCommitUndoBar';
 import {
   AttachedImage,
   formatDuration,
@@ -63,12 +70,23 @@ import {
 export interface AiBookkeepChatViewHandle {
   cancelActiveWork: () => void;
   requestClearChat: () => void;
+  startVoiceCapture: () => void;
 }
 
 export interface AiBookkeepChatViewProps {
   isActive: boolean;
   onDirtyChange: (dirty: boolean) => void;
   onClearStateChange?: (canClear: boolean) => void;
+}
+
+interface AutoCommitUndoState {
+  txId: number | string;
+  msgId: string;
+  draftIdx: number;
+  itemName: string;
+  amount: number;
+  currency: string;
+  triggerKey: number;
 }
 
 interface DraftCardSlotProps {
@@ -79,6 +97,7 @@ interface DraftCardSlotProps {
   exchangeRates: ExchangeRates;
   categories: string[];
   accounts: string[];
+  projects?: ProjectLedger[];
   isFallback?: boolean;
   fallbackReason?: string;
   modelUsed?: string;
@@ -96,6 +115,7 @@ const DraftCardSlot = React.memo(function DraftCardSlot({
   exchangeRates,
   categories,
   accounts,
+  projects,
   isFallback,
   fallbackReason,
   modelUsed,
@@ -121,6 +141,7 @@ const DraftCardSlot = React.memo(function DraftCardSlot({
       exchangeRates={exchangeRates}
       categories={categories}
       accounts={accounts}
+      projects={projects}
       isFallback={isFallback}
       fallbackReason={fallbackReason}
       modelUsed={modelUsed}
@@ -131,6 +152,26 @@ const DraftCardSlot = React.memo(function DraftCardSlot({
     />
   );
 });
+
+function toTransactionInputFromDraft(draft: AIParsedDraft): TransactionInput {
+  const reimbStatus: 'pending' | 'settled' | undefined =
+    draft.reimbursementStatus ??
+    (draft.category === '代墊款' && draft.amount < 0 ? 'pending' : undefined);
+  return {
+    date: draft.date,
+    time: draft.time,
+    account: draft.account,
+    name: draft.name,
+    category: draft.category,
+    currency: draft.currency,
+    amount: draft.amount,
+    note: draft.note,
+    ...(draft.tags && draft.tags.length > 0 ? { tags: draft.tags } : {}),
+    ...(draft.projectId ? { projectId: draft.projectId } : {}),
+    ...(draft.splitGroupId ? { splitGroupId: draft.splitGroupId } : {}),
+    ...(reimbStatus ? { reimbursementStatus: reimbStatus } : {}),
+  };
+}
 
 export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkeepChatViewProps>(
   function AiBookkeepChatView({ isActive, onDirtyChange, onClearStateChange }, ref) {
@@ -155,6 +196,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
     const clearAiChat = useLedgerStore((s) => s.clearAiChat);
     const addTransaction = useLedgerStore((s) => s.addTransaction);
     const batchAddTransactions = useLedgerStore((s) => s.batchAddTransactions);
+    const deleteTransaction = useLedgerStore((s) => s.deleteTransaction);
     const callAI = useLedgerStore((s) => s.callAI);
 
     const [hasComposerText, setHasComposerText] = useState(false);
@@ -169,6 +211,8 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
     const [clearChatConfirmVisible, setClearChatConfirmVisible] = useState(false);
     const [isClearingChat, setIsClearingChat] = useState(false);
     const [errorBanner, setErrorBanner] = useState<string | null>(null);
+    const [undoState, setUndoState] = useState<AutoCommitUndoState | null>(null);
+    const [isUndoingAutoCommit, setIsUndoingAutoCommit] = useState(false);
 
     const displayedMessages = aiChatMessages;
 
@@ -192,7 +236,12 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
     const isRecordingRef = useRef(false);
     const isStartingRecordingRef = useRef(false);
     const isStoppingVoiceRef = useRef(false);
+    const handleStartVoiceRef = useRef<() => Promise<void>>(async () => {});
     const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const undoStateRef = useRef<AutoCommitUndoState | null>(null);
+    undoStateRef.current = undoState;
+    const isUndoingAutoCommitRef = useRef(false);
     const pulseAnim = useRef(new Animated.Value(1)).current;
     const waveAnims = useRef([
       new Animated.Value(0.4),
@@ -208,6 +257,158 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
         recordingTimerRef.current = null;
       }
     }, []);
+
+    const clearUndoTimer = useCallback(() => {
+      if (undoTimerRef.current) {
+        clearTimeout(undoTimerRef.current);
+        undoTimerRef.current = null;
+      }
+    }, []);
+
+    const dismissUndoBar = useCallback(() => {
+      clearUndoTimer();
+      setUndoState(null);
+    }, [clearUndoTimer]);
+
+    const maybeAutoCommitDraft = useCallback(
+      async (params: { msgId: string; drafts: AIParsedDraft[]; isFallback?: boolean }) => {
+        const { msgId, drafts, isFallback } = params;
+        const latestState = useLedgerStore.getState();
+        const config = sanitizeAiAutoCommit(latestState.settings.aiAutoCommit);
+
+        const eligible = evaluateAutoCommitEligibility({
+          config,
+          drafts,
+          isFallback,
+          baseCurrency: latestState.baseCurrency,
+          exchangeRates: latestState.exchangeRates,
+        });
+        if (!eligible) return;
+
+        const draft = drafts[0];
+        const draftIdx = 0;
+        const lockKey = `${msgId}:${draftIdx}`;
+        if (
+          submittingDraftKeysRef.current.has(lockKey) ||
+          batchSubmittingMsgIdsRef.current.has(msgId)
+        ) {
+          return;
+        }
+
+        submittingDraftKeysRef.current.add(lockKey);
+        if (isMountedRef.current) {
+          setSubmittingDraftKeys((prev) => ({ ...prev, [lockKey]: true }));
+        }
+
+        console.log(
+          `[QuickAdd/maybeAutoCommitDraft] Write - Msg:${msgId}, Name:${draft.name}, Amt:${draft.amount} ${draft.currency}`,
+        );
+
+        try {
+          const res = await addTransaction(toTransactionInputFromDraft(draft));
+
+          triggerHapticSuccess();
+          if (!isMountedRef.current) return;
+
+          setAiChatMessages((prev) =>
+            prev.map((msg) => {
+              if (msg.id !== msgId) return msg;
+              const prevSaved = msg.savedIndices || [];
+              if (prevSaved.includes(draftIdx)) return msg;
+              return { ...msg, savedIndices: [...prevSaved, draftIdx] };
+            }),
+          );
+
+          const createdId = res?.id ?? res?.rowNumber;
+          if (createdId !== undefined && createdId !== null) {
+            clearUndoTimer();
+            const triggerKey = Date.now();
+            setUndoState({
+              txId: createdId,
+              msgId,
+              draftIdx,
+              itemName: draft.name,
+              amount: draft.amount,
+              currency: draft.currency,
+              triggerKey,
+            });
+            undoTimerRef.current = setTimeout(() => {
+              undoTimerRef.current = null;
+              if (isMountedRef.current) {
+                setUndoState((cur) => (cur?.triggerKey === triggerKey ? null : cur));
+              }
+            }, AUTO_COMMIT_UNDO_DURATION_MS);
+            console.log(
+              `[QuickAdd/maybeAutoCommitDraft] UndoArmed - TxId:${createdId}, DurationMs:${AUTO_COMMIT_UNDO_DURATION_MS}`,
+            );
+          } else {
+            console.warn(
+              `[QuickAdd/maybeAutoCommitDraft] MissingTxId - Msg:${msgId} saved without id/rowNumber`,
+            );
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '自動寫入失敗，請手動確認';
+          console.warn('[QuickAdd/maybeAutoCommitDraft] Error -', msg);
+          if (isMountedRef.current) {
+            setErrorBanner(`自動入帳失敗：${msg}`);
+          }
+        } finally {
+          submittingDraftKeysRef.current.delete(lockKey);
+          if (isMountedRef.current) {
+            setSubmittingDraftKeys((prev) => {
+              const next = { ...prev };
+              delete next[lockKey];
+              return next;
+            });
+          }
+        }
+      },
+      [addTransaction, clearUndoTimer, setAiChatMessages],
+    );
+
+    const handleUndoAutoCommit = useCallback(async () => {
+      const target = undoStateRef.current;
+      if (!target || isUndoingAutoCommitRef.current) return;
+
+      isUndoingAutoCommitRef.current = true;
+      clearUndoTimer();
+      setIsUndoingAutoCommit(true);
+      console.log(
+        `[QuickAdd/handleUndoAutoCommit] Start - TxId:${target.txId}, Msg:${target.msgId}`,
+      );
+
+      try {
+        await deleteTransaction(target.txId);
+        triggerHapticLight();
+        if (isMountedRef.current) {
+          setAiChatMessages((prev) =>
+            prev.map((msg) => {
+              if (msg.id !== target.msgId) return msg;
+              const prevSaved = msg.savedIndices || [];
+              if (!prevSaved.includes(target.draftIdx)) return msg;
+              return {
+                ...msg,
+                savedIndices: prevSaved.filter((i) => i !== target.draftIdx),
+              };
+            }),
+          );
+          setUndoState(null);
+        }
+        console.log(`[QuickAdd/handleUndoAutoCommit] Done - TxId:${target.txId}`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '撤銷失敗，請至明細手動刪除';
+        console.warn('[QuickAdd/handleUndoAutoCommit] Error -', msg);
+        if (isMountedRef.current) {
+          setErrorBanner(`撤銷失敗：${msg}`);
+          setUndoState(null);
+        }
+      } finally {
+        isUndoingAutoCommitRef.current = false;
+        if (isMountedRef.current) {
+          setIsUndoingAutoCommit(false);
+        }
+      }
+    }, [clearUndoTimer, deleteTransaction, setAiChatMessages]);
 
     // Report AI dirty state (only unsent input/media/in-flight ops; persisted chat drafts survive close)
     const isAiDirty = useMemo(
@@ -255,6 +456,21 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
         requestClearChat: () => {
           if (isClearChatDisabledRef.current) return;
           setClearChatConfirmVisible(true);
+        },
+        startVoiceCapture: () => {
+          if (
+            isRecordingRef.current ||
+            isStartingRecordingRef.current ||
+            isAnalyzingAIRef.current ||
+            isCompressingImageRef.current
+          ) {
+            console.log(
+              '[QuickAdd/AiBookkeepChatView] StartVoiceCapture - Skipped (already busy)',
+            );
+            return;
+          }
+          console.log('[QuickAdd/AiBookkeepChatView] StartVoiceCapture - Triggered via handle');
+          void handleStartVoiceRef.current();
         },
       }),
       [clearRecordingTimer],
@@ -361,6 +577,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
         await clearAiChat();
         if (isMountedRef.current) {
           setErrorBanner(null);
+          dismissUndoBar();
           setClearChatConfirmVisible(false);
         }
       } catch (err) {
@@ -376,7 +593,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           setIsClearingChat(false);
         }
       }
-    }, [clearAiChat]);
+    }, [clearAiChat, dismissUndoBar]);
 
     const scrollToChatBottom = useCallback(() => {
       setTimeout(() => {
@@ -447,6 +664,11 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
             setAttachedImage(null);
           }
           scrollToChatBottom();
+          void maybeAutoCommitDraft({
+            msgId: assistantMsg.id,
+            drafts,
+            isFallback: res.isFallback,
+          });
         } catch (err) {
           if (!isMountedRef.current) return;
           const errMsg = err instanceof Error ? err.message : 'AI 解析發生錯誤';
@@ -468,7 +690,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           }
         }
       },
-      [callAI, scrollToChatBottom, setAiChatMessages],
+      [callAI, maybeAutoCommitDraft, scrollToChatBottom, setAiChatMessages],
     );
 
     const handleComposerSend = useCallback(
@@ -538,6 +760,11 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
         );
         setAiChatMessages((prev) => [...prev, assistantMsg]);
         scrollToChatBottom();
+        void maybeAutoCommitDraft({
+          msgId: assistantMsg.id,
+          drafts: assistantMsg.drafts ?? [],
+          isFallback: res.isFallback,
+        });
       } catch (err) {
         if (!isMountedRef.current) return;
         const errMsg = err instanceof Error ? err.message : '語音記帳解析失敗';
@@ -560,7 +787,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           setRecordingSeconds(0);
         }
       }
-    }, [callAI, clearRecordingTimer, scrollToChatBottom, setAiChatMessages]);
+    }, [callAI, clearRecordingTimer, maybeAutoCommitDraft, scrollToChatBottom, setAiChatMessages]);
 
     const handleStartVoice = useCallback(async () => {
       if (
@@ -645,6 +872,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
       settings.simulate503,
       showVoiceAlert,
     ]);
+    handleStartVoiceRef.current = handleStartVoice;
 
     const handleCancelVoice = useCallback(async () => {
       voiceSessionRef.current += 1;
@@ -719,6 +947,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
         voiceSessionRef.current += 1;
         imagePickSessionRef.current += 1;
         clearRecordingTimer();
+        clearUndoTimer();
         if (isRecordingRef.current || isStartingRecordingRef.current) {
           isRecordingRef.current = false;
           isStartingRecordingRef.current = false;
@@ -726,7 +955,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           cancelRecording().catch(() => {});
         }
       };
-    }, [clearRecordingTimer]);
+    }, [clearRecordingTimer, clearUndoTimer]);
 
     const handleUpdateDraft = useCallback(
       (msgId: string, draftIdx: number, updated: AIParsedDraft) => {
@@ -766,16 +995,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
         );
 
         try {
-          await addTransaction({
-            date: draft.date,
-            time: draft.time,
-            account: draft.account,
-            name: draft.name,
-            category: draft.category,
-            currency: draft.currency,
-            amount: draft.amount,
-            note: draft.note,
-          });
+          await addTransaction(toTransactionInputFromDraft(draft));
 
           triggerHapticSuccess();
           if (isMountedRef.current) {
@@ -846,16 +1066,9 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
       );
 
       try {
-        const inputs: TransactionInput[] = pendingEntries.map(({ draft }) => ({
-          date: draft.date,
-          time: draft.time,
-          account: draft.account,
-          name: draft.name,
-          category: draft.category,
-          currency: draft.currency,
-          amount: draft.amount,
-          note: draft.note,
-        }));
+        const inputs: TransactionInput[] = pendingEntries.map(({ draft }) =>
+          toTransactionInputFromDraft(draft),
+        );
 
         await batchAddTransactions(inputs);
         triggerHapticSuccess();
@@ -1291,6 +1504,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
                           exchangeRates={exchangeRates}
                           categories={settings.categories}
                           accounts={settings.accounts}
+                          projects={settings.projects}
                           isFallback={msg.isFallback}
                           fallbackReason={msg.fallbackReason}
                           modelUsed={msg.modelUsed}
@@ -1433,6 +1647,22 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
               <X size={15} color={colors.textSecondary} />
             </SpringPressable>
           </View>
+        ) : null}
+
+        {/* Non-blocking 5-second Auto-Commit Undo Bar */}
+        {undoState ? (
+          <AutoCommitUndoBar
+            visible
+            itemName={undoState.itemName}
+            amount={undoState.amount}
+            currency={undoState.currency}
+            triggerKey={undoState.triggerKey}
+            durationMs={AUTO_COMMIT_UNDO_DURATION_MS}
+            isUndoing={isUndoingAutoCommit}
+            onUndo={() => {
+              void handleUndoAutoCommit();
+            }}
+          />
         ) : null}
 
         {/* Isolated Memoized AI Composer Bar / Voice Recording Bar */}

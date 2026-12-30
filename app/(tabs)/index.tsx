@@ -15,13 +15,15 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { Href, useFocusEffect, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import {
   AlertTriangle,
   Calendar,
   Check,
   Filter,
+  FolderKanban,
+  HandCoins,
   Landmark,
   Plus,
   RotateCcw,
@@ -39,6 +41,7 @@ import { HudReticle, MONO_FONT } from '@/components/ui/HudReticle';
 import { SettingsGearButton } from '@/components/ui/SettingsGearButton';
 import { SpringPressable } from '@/components/ui/SpringPressable';
 import { useScreenActive } from '@/hooks/useScreenActive';
+import { syncSafeToSpendWidget } from '@/services/widgetBridge';
 import { useLedgerStore } from '@/store/useLedgerStore';
 import { useAppTheme } from '@/theme/ThemeContext';
 import { Transaction } from '@/types/ledger';
@@ -50,10 +53,12 @@ import {
   extractAvailableTimeBuckets,
   groupTransactionsByDate,
 } from '@/utils/analytics';
+import { computeMonthlyBudgetSummary } from '@/utils/budget';
 import { getLocalDateOffset } from '@/utils/dateTime';
 import { isMascotVisible } from '@/utils/chiikawaCompanion';
+import { computeSafeToSpendView } from '@/utils/safeToSpend';
 
-type PickerType = 'time' | 'account' | 'category' | null;
+type PickerType = 'time' | 'account' | 'category' | 'project' | null;
 
 const TIME_TABS: { key: HomeTimeMode; label: string }[] = [
   { key: 'recent', label: '近兩日' },
@@ -116,6 +121,10 @@ export default function HomeScreen() {
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [todayKey, setTodayKey] = useState(() => getLocalDateOffset(0));
   const [yesterdayKey, setYesterdayKey] = useState(() => getLocalDateOffset(-1));
+  const [searchExpanded, setSearchExpanded] = useState(() =>
+    Boolean(filters.searchQuery.trim()),
+  );
+  const searchInputRef = useRef<TextInput | null>(null);
   const isActive = useScreenActive();
   const [reduceMotion, setReduceMotion] = useState(false);
   const chipPulse = useRef(new Animated.Value(1)).current;
@@ -190,8 +199,19 @@ export default function HomeScreen() {
       Boolean(filters.searchQuery.trim()) ||
       filters.account !== 'ALL' ||
       filters.category !== 'ALL' ||
-      (filters.flow ?? 'ALL') !== 'ALL',
-    [filters.searchQuery, filters.account, filters.category, filters.flow],
+      (filters.flow ?? 'ALL') !== 'ALL' ||
+      Boolean(filters.tag) ||
+      Boolean(filters.projectId && filters.projectId !== 'ALL') ||
+      Boolean(filters.reimbursementOnly),
+    [
+      filters.searchQuery,
+      filters.account,
+      filters.category,
+      filters.flow,
+      filters.tag,
+      filters.projectId,
+      filters.reimbursementOnly,
+    ],
   );
 
   const displayTransactions = useMemo(() => {
@@ -203,10 +223,87 @@ export default function HomeScreen() {
     return filteredTransactions;
   }, [filteredTransactions, timeMode, expandToAllPeriod, todayKey, yesterdayKey]);
 
+  useEffect(() => {
+    if (filters.searchQuery.trim().length > 0) {
+      setSearchExpanded(true);
+    }
+  }, [filters.searchQuery]);
+
+  const hasSearchQuery = filters.searchQuery.trim().length > 0;
+  const isSearchVisible = searchExpanded || hasSearchQuery;
+
+  const handleToggleSearch = useCallback(() => {
+    if (Platform.OS !== 'web') {
+      Haptics.selectionAsync().catch(() => {});
+    }
+    setSearchExpanded((prev) => {
+      const next = !prev;
+      console.log(`[HomeScreen/toggleSearch] Action - Expanded:${next}`);
+      if (next) {
+        setTimeout(() => {
+          searchInputRef.current?.focus();
+        }, 60);
+      }
+      return next;
+    });
+  }, []);
+
   const kpiStats = useMemo(
     () => computeKPIStats(displayTransactions, baseCurrency, exchangeRates, transactions),
     [displayTransactions, baseCurrency, exchangeRates, transactions],
   );
+
+  const currentYearMonth = todayKey.slice(0, 7);
+  const currentMonthBudgetSummary = useMemo(
+    () =>
+      computeMonthlyBudgetSummary({
+        transactions,
+        categories: settings.categories,
+        budgetConfig: settings.budgetConfig,
+        yearMonth: currentYearMonth,
+        baseCurrency,
+        exchangeRates,
+        todayStr: todayKey,
+      }),
+    [
+      transactions,
+      settings.categories,
+      settings.budgetConfig,
+      currentYearMonth,
+      baseCurrency,
+      exchangeRates,
+      todayKey,
+    ],
+  );
+
+  const safeToSpendView = useMemo(
+    () => computeSafeToSpendView(currentMonthBudgetSummary),
+    [currentMonthBudgetSummary],
+  );
+
+  useEffect(() => {
+    if (!initialized) return;
+    syncSafeToSpendWidget({
+      dailyAllowance: safeToSpendView.dailyAllowance,
+      remainingBudget: safeToSpendView.remainingBudget,
+      daysRemaining: safeToSpendView.daysRemaining,
+      currency: safeToSpendView.currency,
+      hasBudget: safeToSpendView.hasBudget,
+      updatedAt: new Date().toISOString(),
+    });
+  }, [
+    initialized,
+    safeToSpendView.dailyAllowance,
+    safeToSpendView.remainingBudget,
+    safeToSpendView.daysRemaining,
+    safeToSpendView.currency,
+    safeToSpendView.hasBudget,
+  ]);
+
+  const handleOpenBudgetSetup = useCallback(() => {
+    console.log('[HomeScreen/openBudget] Navigate - /(tabs)/budget');
+    router.push('/(tabs)/budget' as Href);
+  }, [router]);
 
   const sections = useMemo(
     () => groupTransactionsByDate(displayTransactions),
@@ -225,9 +322,27 @@ export default function HomeScreen() {
       filters.account !== 'ALL' ||
       filters.category !== 'ALL' ||
       (filters.flow ?? 'ALL') !== 'ALL' ||
-      Boolean(filters.searchQuery.trim())
+      Boolean(filters.searchQuery.trim()) ||
+      Boolean(filters.tag) ||
+      Boolean(filters.projectId && filters.projectId !== 'ALL') ||
+      Boolean(filters.reimbursementOnly)
     );
-  }, [timeMode, filters.account, filters.category, filters.flow, filters.searchQuery]);
+  }, [
+    timeMode,
+    filters.account,
+    filters.category,
+    filters.flow,
+    filters.searchQuery,
+    filters.tag,
+    filters.projectId,
+    filters.reimbursementOnly,
+  ]);
+
+  const projectsList = useMemo(() => settings.projects ?? [], [settings.projects]);
+  const activeProjectName = useMemo(() => {
+    if (!filters.projectId || filters.projectId === 'ALL') return '';
+    return projectsList.find((p) => p.id === filters.projectId)?.name ?? filters.projectId;
+  }, [filters.projectId, projectsList]);
 
   const timePillLabel = useMemo(() => {
     if (timeMode === 'recent') {
@@ -292,6 +407,8 @@ export default function HomeScreen() {
       setFilter({ account: value });
     } else if (activePicker === 'category') {
       setFilter({ category: value });
+    } else if (activePicker === 'project') {
+      setFilter({ projectId: value === 'ALL' ? undefined : value });
     }
     setActivePicker(null);
   };
@@ -348,6 +465,16 @@ export default function HomeScreen() {
         ],
       };
     }
+    if (activePicker === 'project') {
+      return {
+        title: '篩選專案',
+        selected: filters.projectId || 'ALL',
+        options: [
+          { value: 'ALL', label: '全部專案' },
+          ...projectsList.map((proj) => ({ value: proj.id, label: proj.name })),
+        ],
+      };
+    }
     return null;
   }, [
     activePicker,
@@ -361,8 +488,10 @@ export default function HomeScreen() {
     yesterdayKey,
     filters.account,
     filters.category,
+    filters.projectId,
     settings.accounts,
     settings.categories,
+    projectsList,
   ]);
 
   const listHeader = useMemo(
@@ -448,12 +577,42 @@ export default function HomeScreen() {
           </View>
 
           <View style={styles.topBarActions}>
+            <SpringPressable
+              onPress={handleToggleSearch}
+              pressedScale={0.93}
+              haptic="selection"
+              accessibilityRole="button"
+              accessibilityLabel="搜尋交易"
+              accessibilityState={{ expanded: isSearchVisible }}
+              style={[
+                styles.headerIconBtn,
+                {
+                  backgroundColor:
+                    isSearchVisible || hasSearchQuery ? colors.primaryBg : colors.surface,
+                  borderColor:
+                    isSearchVisible || hasSearchQuery ? colors.primary : colors.cardBorder,
+                  borderRadius: isCyberpunk ? radius.sm : radius.md,
+                  borderWidth,
+                },
+              ]}
+            >
+              <Search
+                size={18}
+                color={
+                  isSearchVisible || hasSearchQuery ? colors.primary : colors.textSecondary
+                }
+              />
+            </SpringPressable>
             <SettingsGearButton />
           </View>
         </View>
 
-        {/* Net Worth Hero Card */}
-        <NetWorthHeroCard stats={kpiStats} />
+        {/* Net Worth & Safe-to-Spend 2-Page Hero Card */}
+        <NetWorthHeroCard
+          stats={kpiStats}
+          safeToSpend={safeToSpendView}
+          onPressSetupBudget={handleOpenBudgetSetup}
+        />
 
         {refreshError ? (
           <View
@@ -488,42 +647,49 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
-        {/* Search Bar */}
-        <View
-          style={[
-            styles.searchContainer,
-            {
-              backgroundColor: colors.inputBg,
-              borderColor: filters.searchQuery ? colors.primary : colors.cardBorder,
-              borderRadius: radius.card,
-              borderWidth,
-            },
-          ]}
-        >
-          <Search
-            size={16}
-            color={filters.searchQuery ? colors.primary : colors.textMuted}
-          />
-          <TextInput
-            value={filters.searchQuery}
-            onChangeText={(text) => setFilter({ searchQuery: text })}
-            placeholder="搜尋品項、備註、帳戶或金額..."
-            placeholderTextColor={colors.textMuted}
-            style={[styles.searchInput, { color: colors.text }]}
-            returnKeyType="search"
-            accessibilityLabel="搜尋交易明細"
-          />
-          {Boolean(filters.searchQuery) && (
+        {/* Collapsible Search Bar */}
+        {isSearchVisible ? (
+          <View
+            style={[
+              styles.searchContainer,
+              {
+                backgroundColor: colors.inputBg,
+                borderColor: filters.searchQuery ? colors.primary : colors.cardBorder,
+                borderRadius: radius.card,
+                borderWidth,
+              },
+            ]}
+          >
+            <Search
+              size={16}
+              color={filters.searchQuery ? colors.primary : colors.textMuted}
+            />
+            <TextInput
+              ref={searchInputRef}
+              value={filters.searchQuery}
+              onChangeText={(text) => setFilter({ searchQuery: text })}
+              placeholder="搜尋品項、備註、帳戶或金額..."
+              placeholderTextColor={colors.textMuted}
+              style={[styles.searchInput, { color: colors.text }]}
+              returnKeyType="search"
+              accessibilityLabel="搜尋交易明細"
+            />
             <Pressable
-              onPress={() => setFilter({ searchQuery: '' })}
+              onPress={() => {
+                if (filters.searchQuery) {
+                  setFilter({ searchQuery: '' });
+                } else {
+                  setSearchExpanded(false);
+                }
+              }}
               hitSlop={8}
               accessibilityRole="button"
-              accessibilityLabel="清除搜尋"
+              accessibilityLabel={filters.searchQuery ? '清除搜尋' : '收合搜尋欄'}
             >
               <X size={16} color={colors.textMuted} />
             </Pressable>
-          )}
-        </View>
+          </View>
+        ) : null}
 
         {/* Horizontal Filter Pills */}
         <ScrollView
@@ -642,6 +808,120 @@ export default function HomeScreen() {
             </Text>
           </SpringPressable>
 
+          <SpringPressable
+            onPress={() => {
+              const next = !filters.reimbursementOnly;
+              console.log(`[HomeScreen/reimbursementFilter] Toggle - Active:${next}`);
+              setFilter({ reimbursementOnly: next });
+            }}
+            pressedScale={0.95}
+            haptic="selection"
+            accessibilityRole="button"
+            accessibilityState={{ selected: Boolean(filters.reimbursementOnly) }}
+            accessibilityLabel="篩選待收回代墊款"
+            style={[
+              styles.filterPill,
+              {
+                backgroundColor: filters.reimbursementOnly
+                  ? colors.warningBg
+                  : colors.surface,
+                borderColor: filters.reimbursementOnly
+                  ? colors.warning
+                  : colors.cardBorder,
+                borderRadius: isCyberpunk ? radius.sm : 999,
+                borderWidth,
+              },
+            ]}
+          >
+            <HandCoins
+              size={12}
+              color={filters.reimbursementOnly ? colors.warning : colors.textSecondary}
+            />
+            <Text
+              style={[
+                styles.filterPillText,
+                !isCyberpunk && styles.sansFont,
+                {
+                  color: filters.reimbursementOnly
+                    ? colors.warning
+                    : colors.textSecondary,
+                },
+              ]}
+            >
+              待收回代墊
+            </Text>
+          </SpringPressable>
+
+          {projectsList.length > 0 && (
+            <SpringPressable
+              onPress={() => setActivePicker('project')}
+              pressedScale={0.95}
+              haptic="selection"
+              accessibilityRole="button"
+              accessibilityLabel={
+                activeProjectName ? `專案 ${activeProjectName}` : '篩選專案'
+              }
+              style={[
+                styles.filterPill,
+                {
+                  backgroundColor: activeProjectName ? colors.primaryBg : colors.surface,
+                  borderColor: activeProjectName ? colors.primary : colors.cardBorder,
+                  borderRadius: isCyberpunk ? radius.sm : 999,
+                  borderWidth,
+                },
+              ]}
+            >
+              <FolderKanban
+                size={12}
+                color={activeProjectName ? colors.primary : colors.textSecondary}
+              />
+              <Text
+                style={[
+                  styles.filterPillText,
+                  !isCyberpunk && styles.sansFont,
+                  {
+                    color: activeProjectName ? colors.primary : colors.textSecondary,
+                  },
+                ]}
+              >
+                {activeProjectName ? activeProjectName : '專案: 全部'}
+              </Text>
+            </SpringPressable>
+          )}
+
+          {Boolean(filters.tag) && (
+            <SpringPressable
+              onPress={() => {
+                console.log('[HomeScreen/clearTag] Reset - Clearing tag filter');
+                setFilter({ tag: undefined });
+              }}
+              pressedScale={0.95}
+              haptic="selection"
+              accessibilityRole="button"
+              accessibilityLabel={`清除標籤 ${filters.tag} 篩選`}
+              style={[
+                styles.filterPill,
+                {
+                  backgroundColor: colors.primaryBg,
+                  borderColor: colors.primary,
+                  borderRadius: isCyberpunk ? radius.sm : 999,
+                  borderWidth,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.filterPillText,
+                  !isCyberpunk && styles.sansFont,
+                  { color: colors.primary },
+                ]}
+              >
+                #{filters.tag}
+              </Text>
+              <X size={12} color={colors.primary} />
+            </SpringPressable>
+          )}
+
           {(filters.flow === 'expense' || filters.flow === 'income') && (
             <SpringPressable
               onPress={() => {
@@ -740,11 +1020,20 @@ export default function HomeScreen() {
       borderWidth,
       radius,
       kpiStats,
+      safeToSpendView,
+      handleOpenBudgetSetup,
+      isSearchVisible,
+      hasSearchQuery,
+      handleToggleSearch,
       refreshError,
       filters.searchQuery,
       filters.account,
       filters.category,
       filters.flow,
+      filters.tag,
+      filters.reimbursementOnly,
+      projectsList.length,
+      activeProjectName,
       setFilter,
       handleOpenTimePicker,
       timeMode,
@@ -1204,6 +1493,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  headerIconBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   searchContainer: {
     flexDirection: 'row',

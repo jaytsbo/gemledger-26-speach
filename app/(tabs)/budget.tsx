@@ -16,7 +16,6 @@ import {
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Defs, Line, LinearGradient, Pattern, Rect, Stop } from 'react-native-svg';
 import {
   Check,
   ChevronLeft,
@@ -35,6 +34,7 @@ import { CategoryBudgetCard } from '@/components/budget/CategoryBudgetCard';
 import { CategoryBudgetEditSheet } from '@/components/budget/CategoryBudgetEditSheet';
 import { SettingsModalFrame } from '@/components/settings/SettingsModalFrame';
 import { CyberNeuralBackground } from '@/components/ui/CyberNeuralBackground';
+import { EmptyStateCard } from '@/components/ui/EmptyStateCard';
 import { HudReticle, MONO_FONT } from '@/components/ui/HudReticle';
 import { SettingsGearButton } from '@/components/ui/SettingsGearButton';
 import { SpringPressable } from '@/components/ui/SpringPressable';
@@ -108,6 +108,7 @@ export default function BudgetScreen() {
   const exchangeRates = useLedgerStore((s) => s.exchangeRates);
   const refreshAll = useLedgerStore((s) => s.refreshAll);
   const setTotalBudgetCap = useLedgerStore((s) => s.setTotalBudgetCap);
+  const resetToSeedData = useLedgerStore((s) => s.resetToSeedData);
 
   const [todayStr, setTodayStr] = useState(() => getLocalDateStr());
   const currentYearMonth = todayStr.slice(0, 7);
@@ -122,6 +123,9 @@ export default function BudgetScreen() {
   const [yearMonth, setYearMonth] = useState(() => getLocalDateStr().slice(0, 7));
   const [expandedCategory, setExpandedCategory] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [isSeeding, setIsSeeding] = useState(false);
+  const [seedError, setSeedError] = useState<string | null>(null);
+  const isSeedingRef = useRef(false);
 
   // Modals & Sheets
   const [monthPickerVisible, setMonthPickerVisible] = useState(false);
@@ -250,6 +254,25 @@ export default function BudgetScreen() {
       setRefreshing(false);
     }
   };
+
+  const handleLoadSeedData = useCallback(async () => {
+    if (isSeedingRef.current) return;
+    isSeedingRef.current = true;
+    setIsSeeding(true);
+    setSeedError(null);
+    console.log('[BudgetScreen/loadSeed] Start - Loading sample seed data');
+    try {
+      await resetToSeedData();
+      console.log('[BudgetScreen/loadSeed] Done - Sample seed data loaded');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '載入範例資料失敗，請稍後再試';
+      console.warn('[BudgetScreen/loadSeed] Error -', msg);
+      setSeedError(msg);
+    } finally {
+      isSeedingRef.current = false;
+      setIsSeeding(false);
+    }
+  }, [resetToSeedData]);
 
   const monthDotColor = summary.hasAnyBudget
     ? getStatusColor(summary.totalStatus, colors)
@@ -393,136 +416,42 @@ export default function BudgetScreen() {
 
         {/* Hero Card OR Empty State */}
         {!summary.hasAnyBudget ? (
-          <View
-            style={[
-              styles.emptyCard,
-              {
-                backgroundColor: isChiikawa ? colors.card : undefined,
-                borderRadius: radius.card,
-                borderWidth: isChiikawa ? 1.5 : 1,
-                borderColor: isChiikawa
-                  ? colors.cardBorder
-                  : isDark
-                    ? 'rgba(0, 240, 255, 0.45)'
-                    : colors.primary,
-                shadowColor: isChiikawa ? colors.shadow : colors.primary,
-                shadowOpacity: isChiikawa ? (isDark ? 0.28 : 0.08) : 0.28,
-                elevation: isChiikawa ? 3 : 6,
-              },
-            ]}
-          >
-            {!isChiikawa ? (
-              <>
-                <View style={StyleSheet.absoluteFill} pointerEvents="none">
-                  <Svg width="100%" height="100%" preserveAspectRatio="none">
-                    <Defs>
-                      <LinearGradient id="budgetEmptyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                        <Stop offset="0%" stopColor={colors.heroGradientStart} stopOpacity="0.82" />
-                        <Stop offset="55%" stopColor={colors.heroGradientMid} stopOpacity="0.82" />
-                        <Stop offset="100%" stopColor={colors.heroGradientEnd} stopOpacity="0.88" />
-                      </LinearGradient>
-                      <Pattern
-                        id="budgetEmptyGrid"
-                        width="20"
-                        height="20"
-                        patternUnits="userSpaceOnUse"
-                      >
-                        <Line
-                          x1="20"
-                          y1="0"
-                          x2="20"
-                          y2="20"
-                          stroke={colors.gridLine}
-                          strokeWidth="1"
-                        />
-                        <Line
-                          x1="0"
-                          y1="20"
-                          x2="20"
-                          y2="20"
-                          stroke={colors.gridLine}
-                          strokeWidth="1"
-                        />
-                      </Pattern>
-                    </Defs>
-                    <Rect x="0" y="0" width="100%" height="100%" fill="url(#budgetEmptyGrad)" />
-                    <Rect x="0" y="0" width="100%" height="100%" fill="url(#budgetEmptyGrid)" />
-                  </Svg>
-                </View>
-                <HudReticle variant="primary" color={colors.primary} />
-              </>
-            ) : null}
-
-            {isChiikawa && isMascotVisible(companion?.character) ? (
-              <ChiikawaCharacterSprite
-                character={companion.character}
-                mood="idle"
-                size={68}
-              />
-            ) : (
-              <View
-                style={[
-                  styles.emptyIconWrap,
-                  isChiikawa
-                    ? {
-                        backgroundColor: colors.primaryBg,
-                        borderColor: colors.primaryGlow,
-                        borderRadius: 999,
-                      }
-                    : {
-                        backgroundColor: 'rgba(0, 240, 255, 0.12)',
-                        borderColor: 'rgba(0, 240, 255, 0.42)',
-                      },
-                ]}
-              >
-                <Target
-                  size={26}
-                  color={isChiikawa ? colors.primary : '#00F0FF'}
-                  strokeWidth={2.1}
-                />
-              </View>
-            )}
-
-            <Text
-              style={[
-                styles.emptyTitle,
-                { color: isChiikawa ? colors.text : '#F0F9FF' },
-              ]}
-            >
-              尚未設定月度預算
-            </Text>
-            <Text
-              style={[
-                styles.emptySubtitle,
-                { color: isChiikawa ? colors.textSecondary : '#94A3B8' },
-              ]}
-            >
-              為各消費分類建立每月上限，即時掌握花費節奏與日均可用額度
-            </Text>
-
-            <SpringPressable
-              onPress={() => setBatchModalVisible(true)}
-              pressedScale={0.96}
-              haptic="light"
-              accessibilityRole="button"
-              accessibilityLabel="立即設定月度預算"
-              style={[
-                styles.emptyCtaBtn,
-                {
-                  backgroundColor: isChiikawa ? colors.primary : '#00F0FF',
-                  borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.emptyCtaText,
-                  { color: isChiikawa ? colors.onPrimary : '#050811' },
-                ]}
-              >
-                立即設定月度預算
+          <View style={styles.emptyWrap}>
+            <EmptyStateCard
+              icon={
+                isChiikawa && isMascotVisible(companion?.character) ? (
+                  <ChiikawaCharacterSprite
+                    character={companion.character}
+                    mood="idle"
+                    size={68}
+                  />
+                ) : (
+                  <Target size={26} color={colors.primary} strokeWidth={2.1} />
+                )
+              }
+              title="尚未設定月度預算"
+              description="設定每月總預算或分類上限後，即可在總覽主卡片解鎖「今日可花費 (Safe-to-Spend)」日均額度、花費節奏追蹤與超支提醒。"
+              primaryAction={{
+                label: '立即設定月度預算',
+                onPress: () => setBatchModalVisible(true),
+                accessibilityLabel: '立即設定月度預算',
+              }}
+              secondaryAction={
+                transactions.length === 0
+                  ? {
+                      label: '載入範例資料試用',
+                      onPress: handleLoadSeedData,
+                      loading: isSeeding,
+                      accessibilityLabel: '載入範例資料試用',
+                    }
+                  : undefined
+              }
+            />
+            {seedError && transactions.length === 0 ? (
+              <Text style={[styles.emptyErrorText, { color: colors.expense }]}>
+                {seedError}
               </Text>
-            </SpringPressable>
+            ) : null}
           </View>
         ) : (
           <>
@@ -1139,52 +1068,13 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     letterSpacing: 0.6,
   },
-  emptyCard: {
-    position: 'relative',
-    borderRadius: HUD_RADIUS_LG,
-    borderWidth: 1,
-    overflow: 'hidden',
-    paddingHorizontal: 22,
-    paddingVertical: 30,
-    alignItems: 'center',
-    gap: 10,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.28,
-    shadowRadius: 16,
-    elevation: 6,
+  emptyWrap: {
+    gap: 8,
   },
-  emptyIconWrap: {
-    width: 52,
-    height: 52,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
-  },
-  emptyTitle: {
-    fontFamily: MONO_FONT,
-    fontSize: 17,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-  },
-  emptySubtitle: {
-    fontSize: 13,
-    lineHeight: 19,
+  emptyErrorText: {
+    fontSize: 12,
+    fontWeight: '600',
     textAlign: 'center',
-    maxWidth: 280,
-  },
-  emptyCtaBtn: {
-    marginTop: 8,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: HUD_RADIUS,
-  },
-  emptyCtaText: {
-    fontFamily: MONO_FONT,
-    fontSize: 13,
-    fontWeight: '800',
-    letterSpacing: 0.4,
   },
   categoryList: {
     gap: 10,

@@ -347,6 +347,7 @@ export function computeMonthlyBudgetSummary({
     if (!Number.isFinite(rawAmt) || rawAmt >= 0) continue;
     const cat = (tx.category || '').trim();
     if (!isBudgetEligibleCategory(cat)) continue;
+    if (tx.reimbursementStatus === 'pending' || tx.reimbursementStatus === 'settled') continue;
     const convertedExpense = Math.abs(
       convertCurrency(rawAmt, tx.currency, safeBaseCurrency, exchangeRates),
     );
@@ -516,6 +517,7 @@ export function computePreviousMonthCategorySpent(
     if (!Number.isFinite(rawAmt) || rawAmt >= 0) continue;
     const cat = (tx.category || '').trim();
     if (!isBudgetEligibleCategory(cat)) continue;
+    if (tx.reimbursementStatus === 'pending' || tx.reimbursementStatus === 'settled') continue;
     const spent = Math.abs(convertCurrency(rawAmt, tx.currency, safeBaseCurrency, exchangeRates));
     result[cat] = cleanFloatResidual((result[cat] ?? 0) + spent);
   }
@@ -548,6 +550,7 @@ export function evaluateBudgetAlertsAfterTx({
     if (!Number.isFinite(rawAmt) || rawAmt >= 0) continue;
     const category = (tx?.category || '').trim();
     if (!isBudgetEligibleCategory(category)) continue;
+    if (tx?.reimbursementStatus === 'pending' || tx?.reimbursementStatus === 'settled') continue;
     const rawDate = typeof tx?.date === 'string' ? tx.date.trim() : '';
     const ym = isValidYearMonth(rawDate.slice(0, 7)) ? rawDate.slice(0, 7) : fallbackYm;
     const key = `${ym}::${category}`;
@@ -579,6 +582,7 @@ export function evaluateBudgetAlertsAfterTx({
     for (const tx of transactions) {
       if ((tx.date || '').trim().slice(0, 7) !== target.yearMonth) continue;
       if ((tx.category || '').trim() !== target.category) continue;
+      if (tx.reimbursementStatus === 'pending' || tx.reimbursementStatus === 'settled') continue;
       const amt = Number(tx.amount);
       if (!Number.isFinite(amt) || amt >= 0) continue;
       spentInBase += Math.abs(convertCurrency(amt, tx.currency, safeBaseCurrency, exchangeRates));

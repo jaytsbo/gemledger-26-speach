@@ -26,12 +26,26 @@ import { SpringPressable } from '../src/components/ui/SpringPressable';
 import { SpringSegmentedControl } from '../src/components/ui/SpringSegmentedControl';
 import { useLedgerStore } from '../src/store/useLedgerStore';
 import { useAppTheme } from '../src/theme/ThemeContext';
+import { parseQuickAddDeepLinkParams } from '../src/utils/deepLink';
 
 export default function QuickAddModalScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ editId?: string; mode?: string }>();
-  const editId = typeof params.editId === 'string' ? params.editId : undefined;
-  const initialModeParam: ModalMode = params.mode === 'ai' && !editId ? 'ai' : 'manual';
+  const params = useLocalSearchParams<{
+    editId?: string | string[];
+    mode?: string | string[];
+    voice?: string | string[];
+  }>();
+  const deepLink = useMemo(
+    () =>
+      parseQuickAddDeepLinkParams({
+        mode: params.mode,
+        voice: params.voice,
+        editId: params.editId,
+      }),
+    [params.mode, params.voice, params.editId],
+  );
+  const editId = deepLink.editId;
+  const initialModeParam: ModalMode = deepLink.initialMode;
 
   const { colors, isChiikawa, isFintech, showHudReticle, borderWidth, radius } = useAppTheme();
   const transactions = useLedgerStore((s) => s.transactions);
@@ -65,6 +79,7 @@ export default function QuickAddModalScreen() {
   const [discardConfirmVisible, setDiscardConfirmVisible] = useState(false);
 
   const aiViewRef = useRef<AiBookkeepChatViewHandle | null>(null);
+  const lastVoiceTriggerKeyRef = useRef<string | null>(null);
 
   const selectMode = useCallback((nextMode: ModalMode) => {
     setActiveMode(nextMode);
@@ -83,15 +98,44 @@ export default function QuickAddModalScreen() {
   }, [initialize, initialized]);
 
   useEffect(() => {
-    if (editId) {
+    if (deepLink.editId) {
       selectMode('manual');
       setAiDirty(false);
-    } else if (params.mode === 'ai') {
+    } else if (deepLink.initialMode === 'ai') {
       selectMode('ai');
-    } else if (params.mode === 'manual') {
+    } else if (params.mode !== undefined) {
       selectMode('manual');
     }
-  }, [editId, params.mode, selectMode]);
+  }, [deepLink.editId, deepLink.initialMode, params.mode, selectMode]);
+
+  const rawModeKey = Array.isArray(params.mode) ? params.mode[0] ?? '' : params.mode ?? '';
+  const rawVoiceKey = Array.isArray(params.voice) ? params.voice[0] ?? '' : params.voice ?? '';
+  const voiceTriggerKey = deepLink.autoStartVoice ? `${rawModeKey}|${rawVoiceKey}` : null;
+
+  useEffect(() => {
+    if (!voiceTriggerKey) {
+      lastVoiceTriggerKeyRef.current = null;
+      return;
+    }
+    if (deepLink.editId || activeMode !== 'ai' || !visitedModes.has('ai')) {
+      return;
+    }
+    if (lastVoiceTriggerKeyRef.current === voiceTriggerKey) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      if (lastVoiceTriggerKeyRef.current === voiceTriggerKey) return;
+      if (!aiViewRef.current) return;
+      lastVoiceTriggerKeyRef.current = voiceTriggerKey;
+      console.log(`[QuickAdd/deepLinkVoice] Trigger - Key:${voiceTriggerKey}`);
+      aiViewRef.current.startVoiceCapture();
+    }, 250);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [activeMode, deepLink.editId, visitedModes, voiceTriggerKey]);
 
   const closeModal = useCallback(() => {
     if (router.canGoBack()) {

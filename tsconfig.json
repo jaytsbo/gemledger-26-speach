@@ -13,5 +13,5 @@
     }
   },
   "include": ["**/*.ts", "**/*.tsx", ".expo/types/**/*.ts", "expo-env.d.ts"],
-  "exclude": ["node_modules", "ai-proxy", "legacy-gas", "dist", "babel.config.js", "metro.config.js"]
+  "exclude": ["node_modules", "ai-proxy", "legacy-gas", "workers", "dist", "babel.config.js", "metro.config.js"]
 }

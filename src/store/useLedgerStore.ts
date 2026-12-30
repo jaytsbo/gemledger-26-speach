@@ -13,6 +13,8 @@ import {
   CustomSettings,
   ExchangeRates,
   FilterState,
+  ProjectLedger,
+  RecurringRule,
   Transaction,
   TransactionInput,
 } from '../types/ledger';
@@ -32,6 +34,8 @@ import {
 } from '../utils/budget';
 import { convertCurrency, DEFAULT_EXCHANGE_RATES } from '../utils/currency';
 import { getLocalDateStr } from '../utils/dateTime';
+import { evaluateDueRecurringRules } from '../utils/recurringEngine';
+import { buildReimbursementSettlementInput, normalizeTags } from '../utils/reimbursement';
 
 export const DEFAULT_FILTERS: FilterState = {
   year: 'ALL',
@@ -42,7 +46,39 @@ export const DEFAULT_FILTERS: FilterState = {
   currency: 'ALL',
   searchQuery: '',
   flow: 'ALL',
+  tag: undefined,
+  projectId: undefined,
+  reimbursementOnly: false,
 };
+
+function filterLedgerTransactions(
+  transactions: Transaction[],
+  filters: FilterState,
+): Transaction[] {
+  const base = filterTransactions(transactions, filters);
+  const tagTarget = filters.tag ? normalizeTags([filters.tag])[0] : '';
+  const projectTarget =
+    filters.projectId && filters.projectId !== 'ALL' ? filters.projectId.trim() : '';
+  const reimbOnly = Boolean(filters.reimbursementOnly);
+
+  if (!tagTarget && !projectTarget && !reimbOnly) {
+    return base;
+  }
+
+  return base.filter((tx) => {
+    if (tagTarget) {
+      const txTags = normalizeTags(tx.tags);
+      if (!txTags.includes(tagTarget)) return false;
+    }
+    if (projectTarget && (tx.projectId || '').trim() !== projectTarget) {
+      return false;
+    }
+    if (reimbOnly && tx.reimbursementStatus !== 'pending') {
+      return false;
+    }
+    return true;
+  });
+}
 
 export interface LedgerState {
   transactions: Transaction[];
@@ -115,6 +151,17 @@ export interface LedgerState {
     mode: 'append' | 'overwrite',
   ) => Promise<ApiActionResult>;
   updateSettings: (patch: Partial<CustomSettings>) => Promise<ApiActionResult>;
+  settleReimbursement: (
+    txId: number | string,
+    settleAccount?: string,
+  ) => Promise<ApiActionResult>;
+  saveProjects: (projects: ProjectLedger[]) => Promise<void>;
+  saveRecurringRules: (rules: RecurringRule[]) => Promise<void>;
+  processDueRecurringRules: (
+    todayStr?: string,
+  ) => Promise<{ autoPosted: number; drafted: number }>;
+  confirmPendingRecurringDraft: (draftId: string) => Promise<ApiActionResult>;
+  dismissPendingRecurringDraft: (draftId: string) => Promise<void>;
   syncExchangeRates: () => Promise<ExchangeRates>;
   callAI: (
     userMessage: string,
@@ -174,7 +221,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     const transactions = await ApiService.getSheetData(true);
     set((state) => ({
       transactions,
-      filteredTransactions: filterTransactions(transactions, state.filters),
+      filteredTransactions: filterLedgerTransactions(transactions, state.filters),
     }));
   };
 
@@ -201,7 +248,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
         settings: updatedSettings,
         transactions,
         ...(mapFilters ? { filters: nextFilters } : {}),
-        filteredTransactions: filterTransactions(transactions, nextFilters),
+        filteredTransactions: filterLedgerTransactions(transactions, nextFilters),
       };
     });
   };
@@ -307,7 +354,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
         set((state) => ({
           settings: nextSettings,
           transactions: nextTransactions,
-          filteredTransactions: filterTransactions(nextTransactions, state.filters),
+          filteredTransactions: filterLedgerTransactions(nextTransactions, state.filters),
           exchangeRates: nextFx,
           baseCurrency: nextBaseCurrency,
           aiChatMessages:
@@ -386,7 +433,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
       set((state) => ({
         settings,
         transactions,
-        filteredTransactions: filterTransactions(transactions, state.filters),
+        filteredTransactions: filterLedgerTransactions(transactions, state.filters),
         exchangeRates:
           fxResult?.rates && fxApplyEpoch === myFxEpoch ? fxResult : state.exchangeRates,
         baseCurrency: (settings.baseCurrency || state.baseCurrency) as CurrencyCode,
@@ -501,7 +548,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
       }
       return {
         filters: nextFilters,
-        filteredTransactions: filterTransactions(state.transactions, nextFilters),
+        filteredTransactions: filterLedgerTransactions(state.transactions, nextFilters),
       };
     });
   },
@@ -510,7 +557,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     console.log('[LedgerStore/resetFilters] Reset - Clearing all filters');
     set((state) => ({
       filters: { ...DEFAULT_FILTERS },
-      filteredTransactions: filterTransactions(state.transactions, DEFAULT_FILTERS),
+      filteredTransactions: filterLedgerTransactions(state.transactions, DEFAULT_FILTERS),
     }));
   },
 
@@ -1076,6 +1123,188 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     });
   },
 
+  settleReimbursement: async (txId: number | string, settleAccount?: string) => {
+    const target = String(txId).trim();
+    const originalTx = get().transactions.find(
+      (tx) => String(tx.id) === target || (tx.id === undefined && String(tx.rowNumber) === target),
+    );
+    if (!originalTx) {
+      throw new Error('找不到該筆代墊紀錄');
+    }
+    if (originalTx.reimbursementStatus === 'settled') {
+      console.log(`[LedgerStore/settleReimbursement] Skip - Already settled txId=${originalTx.id}`);
+      return { success: true, id: originalTx.id, message: '該筆代墊款已結清' };
+    }
+
+    const updatedOriginal: TransactionInput = {
+      date: originalTx.date,
+      time: originalTx.time,
+      account: originalTx.account,
+      name: originalTx.name,
+      category: originalTx.category,
+      currency: originalTx.currency,
+      amount: originalTx.amount,
+      note: originalTx.note,
+      ...(originalTx.tags?.length ? { tags: [...originalTx.tags] } : {}),
+      ...(originalTx.projectId ? { projectId: originalTx.projectId } : {}),
+      ...(originalTx.splitGroupId ? { splitGroupId: originalTx.splitGroupId } : {}),
+      reimbursementStatus: 'settled',
+      ...(originalTx.invoiceNo ? { invoiceNo: originalTx.invoiceNo } : {}),
+      ...(originalTx.recurringRuleId ? { recurringRuleId: originalTx.recurringRuleId } : {}),
+      ...(originalTx.recurringDueDate ? { recurringDueDate: originalTx.recurringDueDate } : {}),
+    };
+
+    const rollbackOriginal: TransactionInput = {
+      ...updatedOriginal,
+      ...(originalTx.reimbursementStatus
+        ? { reimbursementStatus: originalTx.reimbursementStatus }
+        : {}),
+    };
+    if (!originalTx.reimbursementStatus) {
+      delete rollbackOriginal.reimbursementStatus;
+    }
+
+    const settlementInput = buildReimbursementSettlementInput(originalTx, {
+      account: settleAccount,
+    });
+
+    console.log(
+      `[LedgerStore/settleReimbursement] Start - origId=${originalTx.id}, settleAccount=${settlementInput.account}, amount=${settlementInput.amount}`,
+    );
+
+    await ApiService.updateTransaction(originalTx.id, updatedOriginal);
+    let addRes: ApiActionResult;
+    try {
+      addRes = await ApiService.addTransaction(settlementInput);
+    } catch (err) {
+      console.warn(
+        '[LedgerStore/settleReimbursement] Rollback - Settlement add failed, restoring original status',
+      );
+      await ApiService.updateTransaction(originalTx.id, rollbackOriginal).catch(() => {});
+      throw err;
+    }
+
+    await syncTransactions();
+    console.log(
+      `[LedgerStore/settleReimbursement] Done - origId=${originalTx.id}, settlementId=${addRes.id}`,
+    );
+    return addRes;
+  },
+
+  saveProjects: async (projects: ProjectLedger[]) => {
+    await enqueueSettingsMutation(async () => {
+      const current = get().settings;
+      console.log(`[LedgerStore/saveProjects] Request - Count:${projects.length}`);
+      await ApiService.saveCustomSettings({
+        ...current,
+        projects,
+      });
+      await syncSettings();
+    });
+  },
+
+  saveRecurringRules: async (rules: RecurringRule[]) => {
+    await enqueueSettingsMutation(async () => {
+      const current = get().settings;
+      console.log(`[LedgerStore/saveRecurringRules] Request - Count:${rules.length}`);
+      await ApiService.saveCustomSettings({
+        ...current,
+        recurringRules: rules,
+      });
+      await syncSettings();
+    });
+  },
+
+  processDueRecurringRules: async (todayStr?: string) => {
+    return enqueueSettingsMutation(async () => {
+      const effectiveToday = todayStr?.trim() || getLocalDateStr();
+      const currentSettings = get().settings;
+      const rules = currentSettings.recurringRules ?? [];
+      const existingPendingDrafts = currentSettings.pendingRecurringDrafts ?? [];
+      const existingTransactions = get().transactions;
+
+      if (rules.length === 0) {
+        return { autoPosted: 0, drafted: 0 };
+      }
+
+      const evaluation = evaluateDueRecurringRules({
+        rules,
+        existingTransactions,
+        existingPendingDrafts,
+        todayStr: effectiveToday,
+      });
+
+      const rulesChanged = JSON.stringify(evaluation.updatedRules) !== JSON.stringify(rules);
+      const hasNewDrafts = evaluation.newPendingDrafts.length > 0;
+      const hasAutoPosts = evaluation.autoPostInputs.length > 0;
+
+      if (hasAutoPosts) {
+        await ApiService.batchAddTransactions(evaluation.autoPostInputs);
+      }
+      if (hasNewDrafts || rulesChanged) {
+        await ApiService.saveCustomSettings({
+          ...currentSettings,
+          recurringRules: evaluation.updatedRules,
+          pendingRecurringDrafts: [...existingPendingDrafts, ...evaluation.newPendingDrafts],
+        });
+      }
+
+      if (hasAutoPosts || hasNewDrafts || rulesChanged) {
+        await syncSettingsAndTransactions();
+      }
+
+      console.log(
+        `[LedgerStore/processDueRecurringRules] Done - today=${effectiveToday}, autoPosted=${evaluation.autoPostInputs.length}, drafted=${evaluation.newPendingDrafts.length}`,
+      );
+      return {
+        autoPosted: evaluation.autoPostInputs.length,
+        drafted: evaluation.newPendingDrafts.length,
+      };
+    });
+  },
+
+  confirmPendingRecurringDraft: async (draftId: string) => {
+    return enqueueSettingsMutation(async () => {
+      const currentSettings = get().settings;
+      const drafts = currentSettings.pendingRecurringDrafts ?? [];
+      const target = drafts.find((d) => d.id === draftId);
+      if (!target) {
+        console.log(`[LedgerStore/confirmPendingRecurringDraft] NotFound - draftId=${draftId}`);
+        return { success: false, message: '找不到該筆待確認週期草稿' };
+      }
+
+      console.log(
+        `[LedgerStore/confirmPendingRecurringDraft] Start - draftId=${draftId}, ruleId=${target.ruleId}, due=${target.dueDate}`,
+      );
+      const addRes = await ApiService.addTransaction(target.input);
+      const nextDrafts = drafts.filter((d) => d.id !== draftId);
+      await ApiService.saveCustomSettings({
+        ...currentSettings,
+        pendingRecurringDrafts: nextDrafts,
+      });
+      await syncSettingsAndTransactions();
+      console.log(`[LedgerStore/confirmPendingRecurringDraft] Done - draftId=${draftId}, txId=${addRes.id}`);
+      return addRes;
+    });
+  },
+
+  dismissPendingRecurringDraft: async (draftId: string) => {
+    await enqueueSettingsMutation(async () => {
+      const currentSettings = get().settings;
+      const drafts = currentSettings.pendingRecurringDrafts ?? [];
+      const nextDrafts = drafts.filter((d) => d.id !== draftId);
+      if (nextDrafts.length === drafts.length) {
+        return;
+      }
+      console.log(`[LedgerStore/dismissPendingRecurringDraft] Remove - draftId=${draftId}`);
+      await ApiService.saveCustomSettings({
+        ...currentSettings,
+        pendingRecurringDrafts: nextDrafts,
+      });
+      await syncSettings();
+    });
+  },
+
   syncExchangeRates: async () => {
     const myEpoch = ++fxApplyEpoch;
     fxSyncInFlightCount += 1;
@@ -1120,7 +1349,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
         settings,
         transactions,
         filters: { ...DEFAULT_FILTERS },
-        filteredTransactions: filterTransactions(transactions, DEFAULT_FILTERS),
+        filteredTransactions: filterLedgerTransactions(transactions, DEFAULT_FILTERS),
         baseCurrency: (settings.baseCurrency || 'TWD') as CurrencyCode,
         budgetToast: null,
         lastBookkeepCelebration: null,

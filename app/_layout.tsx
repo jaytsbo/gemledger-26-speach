@@ -11,10 +11,30 @@ function RootNavigator() {
   const { isDark, colors } = useAppTheme();
 
   useEffect(() => {
+    let active = true;
     console.log('[RootLayout/mount] Initialize - Calling useLedgerStore().initialize()');
-    initialize().catch((err) => {
-      console.warn('[RootLayout/mount] InitializeFailed -', err);
-    });
+    initialize()
+      .then(() => {
+        if (!active) return;
+        console.log('[RootLayout/mount] RecurringBootCheck - Calling processDueRecurringRules()');
+        useLedgerStore
+          .getState()
+          .processDueRecurringRules()
+          .then((res) => {
+            console.log(
+              `[RootLayout/mount] RecurringBootDone - autoPosted=${res.autoPosted}, drafted=${res.drafted}`,
+            );
+          })
+          .catch((err) => {
+            console.warn('[RootLayout/mount] RecurringBootFailed -', err);
+          });
+      })
+      .catch((err) => {
+        console.warn('[RootLayout/mount] InitializeFailed -', err);
+      });
+    return () => {
+      active = false;
+    };
   }, [initialize]);
 
   return (
@@ -37,6 +57,13 @@ function RootNavigator() {
         />
         <Stack.Screen
           name="settings"
+          options={{
+            headerShown: false,
+            animation: 'slide_from_right',
+          }}
+        />
+        <Stack.Screen
+          name="recurring"
           options={{
             headerShown: false,
             animation: 'slide_from_right',

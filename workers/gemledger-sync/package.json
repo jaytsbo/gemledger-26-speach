@@ -1,0 +1,14 @@
+{
+  "name": "gemledger-sync",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloudflare Worker backend for GemLedger-26 E2E encrypted sync and Taiwan MOF e-invoice email ingestion",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "d1:migrate:local": "wrangler d1 migrations apply gemledger-sync-db --local",
+    "d1:migrate:remote": "wrangler d1 migrations apply gemledger-sync-db --remote"
+  }
+}

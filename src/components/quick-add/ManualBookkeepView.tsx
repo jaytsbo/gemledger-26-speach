@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, Layers } from 'lucide-react-native';
+import { AlertTriangle, CheckCircle2, Layers, Users, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -34,6 +34,8 @@ import {
   getCurrencySymbol,
 } from '../../utils/currency';
 import { getLocalDateStr, getLocalTimeStr } from '../../utils/dateTime';
+import { normalizeTags } from '../../utils/reimbursement';
+import { SplitTransactionSheet } from './SplitTransactionSheet';
 import {
   buildManualTransferInputs,
   triggerHapticSuccess,
@@ -76,6 +78,10 @@ export function ManualBookkeepView({
   const [note, setNote] = useState('');
   const [date, setDate] = useState(() => getLocalDateStr());
   const [time, setTime] = useState(() => getLocalTimeStr());
+  const [tags, setTags] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState('');
+  const [projectId, setProjectId] = useState<string | undefined>(undefined);
+  const [splitSheetOpen, setSplitSheetOpen] = useState(false);
   const [continuousMode, setContinuousMode] = useState(false);
   const [isSubmittingManual, setIsSubmittingManual] = useState(false);
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
@@ -178,6 +184,9 @@ export function ManualBookkeepView({
     setNote(editingTransaction.note || '');
     setDate(editingTransaction.date || getLocalDateStr());
     setTime(editingTransaction.time || getLocalTimeStr());
+    setTags(normalizeTags(editingTransaction.tags));
+    setTagInput('');
+    setProjectId(editingTransaction.projectId || undefined);
     console.log(
       `[QuickAdd/hydrateEdit] Loaded - ID:${editId}, Name:${editingTransaction.name}, Amt:${editingTransaction.amount}`,
     );
@@ -188,9 +197,42 @@ export function ManualBookkeepView({
     [expression],
   );
 
+  const activeProjects = useMemo(
+    () => (settings.projects ?? []).filter((p) => !p.archived),
+    [settings.projects],
+  );
+
   const isTransferCreate = category === '內部轉帳' && !editingTransaction && !editId;
   const isTransferEdit = Boolean(editingTransaction || editId) && category === '內部轉帳';
   const isMissingEditTarget = Boolean(editId && !editingTransaction);
+  const canOpenSplit =
+    !editingTransaction && !editId && !isTransferCreate && evaluatedAmount > 0;
+
+  const commitTagInput = useCallback((rawText: string) => {
+    const parsed = normalizeTags(rawText);
+    if (parsed.length === 0) {
+      setTagInput('');
+      return;
+    }
+    setTags((prev) => normalizeTags([...prev, ...parsed]));
+    setTagInput('');
+    console.log(`[QuickAdd/tags] Added - ${parsed.join(',')}`);
+  }, []);
+
+  const handleTagInputChange = useCallback(
+    (text: string) => {
+      if (/[\s,，]/.test(text)) {
+        commitTagInput(text);
+        return;
+      }
+      setTagInput(text);
+    },
+    [commitTagInput],
+  );
+
+  const handleRemoveTag = useCallback((target: string) => {
+    setTags((prev) => prev.filter((t) => t !== target));
+  }, []);
 
   const isManualDirty = useMemo(() => {
     if (editId) {
@@ -198,6 +240,8 @@ export function ManualBookkeepView({
       const origAbs = Math.abs(Number(editingTransaction.amount) || 0);
       const origExpr = origAbs > 0 ? formatNumericExpression(origAbs, 4) : '0';
       const origIsExpense = editingTransaction.amount <= 0;
+      const origTagsKey = normalizeTags(editingTransaction.tags).join('\u0000');
+      const curTagsKey = normalizeTags([...tags, ...normalizeTags(tagInput)]).join('\u0000');
       return (
         isExpense !== origIsExpense ||
         expression !== origExpr ||
@@ -207,7 +251,9 @@ export function ManualBookkeepView({
         category !== (editingTransaction.category || settings.categories[0] || '食') ||
         account !== (editingTransaction.account || settings.accounts[0] || '現金') ||
         date.trim() !== (editingTransaction.date || '') ||
-        time.trim() !== (editingTransaction.time || '')
+        time.trim() !== (editingTransaction.time || '') ||
+        curTagsKey !== origTagsKey ||
+        (projectId || '') !== (editingTransaction.projectId || '')
       );
     }
 
@@ -215,7 +261,10 @@ export function ManualBookkeepView({
       evaluatedAmount > 0 ||
       expression !== '0' ||
       itemName.trim() !== '' ||
-      note.trim() !== ''
+      note.trim() !== '' ||
+      tags.length > 0 ||
+      tagInput.trim() !== '' ||
+      Boolean(projectId)
     );
   }, [
     account,
@@ -230,8 +279,11 @@ export function ManualBookkeepView({
     isExpense,
     itemName,
     note,
+    projectId,
     settings.accounts,
     settings.categories,
+    tagInput,
+    tags,
     time,
   ]);
 
@@ -283,6 +335,7 @@ export function ManualBookkeepView({
     const { finalAmount, cleanDate, cleanTime } = check;
     const signedAmount = isExpense ? -finalAmount : finalAmount;
     const cleanName = itemName.trim() || category || (isExpense ? '一般支出' : '一般收入');
+    const resolvedTags = normalizeTags([...tags, ...normalizeTags(tagInput)]);
     const payload: TransactionInput = {
       date: cleanDate,
       time: cleanTime,
@@ -292,6 +345,21 @@ export function ManualBookkeepView({
       currency,
       amount: signedAmount,
       note: note.trim(),
+      tags: resolvedTags.length > 0 ? resolvedTags : undefined,
+      projectId: projectId || undefined,
+      ...(editingTransaction?.splitGroupId
+        ? { splitGroupId: editingTransaction.splitGroupId }
+        : {}),
+      ...(editingTransaction?.reimbursementStatus
+        ? { reimbursementStatus: editingTransaction.reimbursementStatus }
+        : {}),
+      ...(editingTransaction?.invoiceNo ? { invoiceNo: editingTransaction.invoiceNo } : {}),
+      ...(editingTransaction?.recurringRuleId
+        ? { recurringRuleId: editingTransaction.recurringRuleId }
+        : {}),
+      ...(editingTransaction?.recurringDueDate
+        ? { recurringDueDate: editingTransaction.recurringDueDate }
+        : {}),
     };
 
     isSubmittingManualRef.current = true;
@@ -342,6 +410,9 @@ export function ManualBookkeepView({
         setExpression('0');
         setItemName('');
         setNote('');
+        setTags([]);
+        setTagInput('');
+        setProjectId(undefined);
         setTime(getLocalTimeStr());
         setFeedbackBanner(
           isTransferCreate
@@ -362,6 +433,33 @@ export function ManualBookkeepView({
       }
     }
   };
+
+  const handleConfirmSplit = useCallback(
+    async (inputs: TransactionInput[]) => {
+      console.log(
+        `[QuickAdd/handleConfirmSplit] Save - count=${inputs.length}, total=${evaluatedAmount} ${currency}`,
+      );
+      await batchAddTransactions(inputs);
+      triggerHapticSuccess();
+      setSplitSheetOpen(false);
+      onCloseModal();
+    },
+    [batchAddTransactions, currency, evaluatedAmount, onCloseModal],
+  );
+
+  const splitBase = useMemo(() => {
+    const resolvedTags = normalizeTags([...tags, ...normalizeTags(tagInput)]);
+    return {
+      date: date.trim() || getLocalDateStr(),
+      time: time.trim() || getLocalTimeStr(),
+      account,
+      name: itemName.trim() || category || (isExpense ? '一般支出' : '一般收入'),
+      currency,
+      note: note.trim(),
+      ...(resolvedTags.length > 0 ? { tags: resolvedTags } : {}),
+      ...(projectId ? { projectId } : {}),
+    };
+  }, [account, category, currency, date, isExpense, itemName, note, projectId, tagInput, tags, time]);
 
   return (
     <View style={styles.flex1}>
@@ -556,11 +654,35 @@ export function ManualBookkeepView({
                 ? `基準幣別 · ${CURRENCY_LABELS[currency] || currency}`
                 : `即時換算 · ${baseCurrency}`}
             </Text>
-            <Text style={[styles.fxPreviewValue, { color: colors.text }]}>
-              {currency === baseCurrency
-                ? formatMoney(evaluatedAmount, baseCurrency)
-                : `≈ ${formatMoney(isTransferCreate ? convertedBaseAmount : isExpense ? -convertedBaseAmount : convertedBaseAmount, baseCurrency)}`}
-            </Text>
+            <View style={styles.fxPreviewRight}>
+              <Text style={[styles.fxPreviewValue, { color: colors.text }]}>
+                {currency === baseCurrency
+                  ? formatMoney(evaluatedAmount, baseCurrency)
+                  : `≈ ${formatMoney(isTransferCreate ? convertedBaseAmount : isExpense ? -convertedBaseAmount : convertedBaseAmount, baseCurrency)}`}
+              </Text>
+              {canOpenSplit ? (
+                <SpringPressable
+                  pressedScale={0.94}
+                  haptic="selection"
+                  onPress={() => {
+                    handleDismissKeyboard();
+                    setSplitSheetOpen(true);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="開啟拆帳明細"
+                  style={[
+                    styles.splitTriggerBtn,
+                    {
+                      backgroundColor: colors.primaryBg,
+                      borderColor: colors.primary,
+                    },
+                  ]}
+                >
+                  <Users size={12} color={colors.primary} />
+                  <Text style={[styles.splitTriggerText, { color: colors.primary }]}>拆帳</Text>
+                </SpringPressable>
+              ) : null}
+            </View>
           </View>
         </View>
 
@@ -821,6 +943,116 @@ export function ManualBookkeepView({
             </SpringPressable>
           </View>
 
+          {/* #Tags Input & Pill Bar */}
+          <View style={styles.tagsBlock}>
+            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>
+              #標籤（逗號 / 空白 / Enter 新增）
+            </Text>
+            <View style={styles.tagInputWrap}>
+              <TextInput
+                value={tagInput}
+                onChangeText={handleTagInputChange}
+                onSubmitEditing={() => commitTagInput(tagInput)}
+                onFocus={handleManualInputFocus}
+                onBlur={() => {
+                  if (tagInput.trim()) commitTagInput(tagInput);
+                  handleManualInputBlur();
+                }}
+                placeholder="例如：日本旅遊 聚餐"
+                placeholderTextColor={colors.textMuted}
+                returnKeyType="done"
+                accessibilityLabel="新增標籤"
+                style={[
+                  styles.textInput,
+                  {
+                    flex: 1,
+                    backgroundColor: colors.inputBg,
+                    borderColor: colors.border,
+                    color: colors.text,
+                  },
+                ]}
+              />
+            </View>
+            {tags.length > 0 ? (
+              <View style={styles.tagChipsRow}>
+                {tags.map((tag) => (
+                  <SpringPressable
+                    key={tag}
+                    pressedScale={0.94}
+                    haptic="selection"
+                    onPress={() => handleRemoveTag(tag)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`移除標籤 ${tag}`}
+                    style={[
+                      styles.tagChip,
+                      {
+                        backgroundColor: colors.primaryBg,
+                        borderColor: colors.primaryGlow,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.tagChipText, { color: colors.primary }]}>#{tag}</Text>
+                    <X size={11} color={colors.primary} />
+                  </SpringPressable>
+                ))}
+              </View>
+            ) : null}
+          </View>
+
+          {/* Optional Project Selector */}
+          {activeProjects.length > 0 ? (
+            <View style={styles.tagsBlock}>
+              <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>
+                專案帳本（選填，再點一次取消）
+              </Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.horizontalList}
+              >
+                {activeProjects.map((proj) => {
+                  const selected = projectId === proj.id;
+                  const projColor = proj.color || colors.primary;
+                  return (
+                    <SpringPressable
+                      key={proj.id}
+                      pressedScale={0.95}
+                      haptic="selection"
+                      onPress={() =>
+                        setProjectId((prev) => (prev === proj.id ? undefined : proj.id))
+                      }
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      accessibilityLabel={`專案 ${proj.name}`}
+                      style={[
+                        styles.chipPill,
+                        {
+                          backgroundColor: selected ? `${projColor}24` : colors.inputBg,
+                          borderColor: selected ? projColor : colors.border,
+                        },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.chipDot,
+                          { backgroundColor: projColor },
+                        ]}
+                      />
+                      <Text
+                        style={[
+                          styles.chipPillText,
+                          { color: selected ? projColor : colors.textSecondary },
+                        ]}
+                      >
+                        {proj.name}
+                      </Text>
+                    </SpringPressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          ) : null}
+
           {!editingTransaction && !editId ? (
             <View style={[styles.continuousRow, { borderTopColor: colors.divider }]}>
               <View style={styles.continuousLabelWrap}>
@@ -930,6 +1162,18 @@ export function ManualBookkeepView({
           />
         ) : null}
       </View>
+
+      <SplitTransactionSheet
+        visible={splitSheetOpen}
+        onClose={() => setSplitSheetOpen(false)}
+        totalAmount={evaluatedAmount}
+        currency={currency}
+        isIncome={!isExpense}
+        categories={settings.categories}
+        defaultCategory={category}
+        base={splitBase}
+        onConfirm={handleConfirmSplit}
+      />
     </View>
   );
 }
@@ -1044,6 +1288,52 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontFamily: MONO_FONT,
     fontVariant: ['tabular-nums'],
+  },
+  fxPreviewRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  splitTriggerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: HUD_RADIUS,
+    borderWidth: 1,
+  },
+  splitTriggerText: {
+    fontSize: 11,
+    fontWeight: '800',
+    fontFamily: MONO_FONT,
+  },
+  tagsBlock: {
+    gap: 6,
+  },
+  tagInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  tagChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  tagChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: HUD_RADIUS,
+    borderWidth: 1,
+  },
+  tagChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+    fontFamily: MONO_FONT,
   },
   sectionBlock: {
     gap: 6,

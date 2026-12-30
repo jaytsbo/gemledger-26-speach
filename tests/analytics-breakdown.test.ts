@@ -6,6 +6,8 @@ import {
   BreakdownStat,
   buildAnalyticsDrilldownFilter,
   computeFlowBreakdown,
+  computeKPIStats,
+  computeTrendStats,
   deriveHomeTimeSelection,
   filterTransactions,
 } from '../src/utils/analytics';
@@ -102,9 +104,8 @@ describe('computeFlowBreakdown', () => {
         count: item.count,
       })),
       [
-        { key: '收入', amount: 80000, percentage: 80, count: 2 },
-        { key: '投資', amount: 15000, percentage: 15, count: 1 },
-        { key: '代墊回收', amount: 5000, percentage: 5, count: 1 },
+        { key: '收入', amount: 80000, percentage: 84.2, count: 2 },
+        { key: '投資', amount: 15000, percentage: 15.8, count: 1 },
       ],
     );
     assert.equal(incCat[0].color, getCategoryMeta('收入').color);
@@ -126,13 +127,46 @@ describe('computeFlowBreakdown', () => {
         count: item.count,
       })),
       [
-        { key: '永豐銀行', amount: 80000, percentage: 80, count: 2 },
-        { key: '玉山銀行', amount: 15000, percentage: 15, count: 1 },
-        { key: 'LINE Pay', amount: 5000, percentage: 5, count: 1 },
+        { key: '永豐銀行', amount: 80000, percentage: 84.2, count: 2 },
+        { key: '玉山銀行', amount: 15000, percentage: 15.8, count: 1 },
       ],
     );
     assert.equal(incAcc[0].color, getAccountMeta('永豐銀行').color);
     assert.equal(incAcc[0].icon, getAccountMeta('永豐銀行').icon);
+  });
+
+  it('excludes 代墊款, 代墊回收, and reimbursementStatus-flagged entries from KPI, breakdown, and trend while keeping netWorth', () => {
+    const txs: Transaction[] = [
+      makeTx({ id: 1, date: '2026-11-20', category: '食', amount: -500 }),
+      makeTx({ id: 2, date: '2026-11-20', category: '收入', amount: 2000 }),
+      makeTx({ id: 3, date: '2026-11-20', category: '代墊款', amount: -1200, reimbursementStatus: 'pending' }),
+      makeTx({ id: 4, date: '2026-11-20', category: '代墊回收', amount: 1200 }),
+      makeTx({ id: 5, date: '2026-11-20', category: '食', amount: -300, reimbursementStatus: 'pending' }),
+      makeTx({ id: 6, date: '2026-11-20', category: '食', amount: -200, reimbursementStatus: 'settled' }),
+    ];
+
+    const kpi = computeKPIStats(txs, 'TWD', DEFAULT_EXCHANGE_RATES);
+    assert.equal(kpi.realIncome, 2000);
+    assert.equal(kpi.realExpense, 500);
+    assert.equal(kpi.netCashflow, 1500);
+    assert.equal(kpi.netWorth, 1000);
+
+    const expCat = computeFlowBreakdown(txs, 'expense', 'category', 'TWD', DEFAULT_EXCHANGE_RATES);
+    assert.deepEqual(
+      expCat.map((item) => ({ key: item.key, amount: item.amount })),
+      [{ key: '食', amount: 500 }],
+    );
+
+    const incCat = computeFlowBreakdown(txs, 'income', 'category', 'TWD', DEFAULT_EXCHANGE_RATES);
+    assert.deepEqual(
+      incCat.map((item) => ({ key: item.key, amount: item.amount })),
+      [{ key: '收入', amount: 2000 }],
+    );
+
+    const trend = computeTrendStats(txs, 'TWD', DEFAULT_EXCHANGE_RATES, 'day');
+    assert.equal(trend.length, 1);
+    assert.equal(trend[0].income, 2000);
+    assert.equal(trend[0].expense, 500);
   });
 
   it('converts multi-currency amounts accurately into baseCurrency and rounds percentages to 1 decimal', () => {

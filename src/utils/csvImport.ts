@@ -1,6 +1,11 @@
 import { Transaction } from '../types/ledger';
 import { normalizeCurrencyCode } from './currency';
 import { getLocalDateStr, normalizeDateStr, normalizeTimeStr } from './dateTime';
+import {
+  invoiceToTransactionInput,
+  isTaiwanInvoiceCsv,
+  parseTaiwanInvoiceCsv,
+} from './invoiceCsv';
 
 export type TransactionDraft = Omit<Transaction, 'id' | 'rowNumber'>;
 
@@ -283,6 +288,25 @@ export function mapRowsToTransactions(rows: string[][]): TransactionDraft[] {
  */
 export function parseCsvTransactions(csvText: string): TransactionDraft[] {
   console.log(`[csvImport/parseCsvTransactions] Start - length=${csvText?.length ?? 0}`);
+  if (isTaiwanInvoiceCsv(csvText)) {
+    const invoices = parseTaiwanInvoiceCsv(csvText);
+    const drafts: TransactionDraft[] = invoices.map((inv) => {
+      const tx = invoiceToTransactionInput(inv);
+      return {
+        date: tx.date || getLocalDateStr(),
+        time: tx.time || '00:00',
+        account: tx.account,
+        name: tx.name,
+        category: tx.category,
+        currency: normalizeCurrencyCode(tx.currency, 'TWD'),
+        amount: tx.amount,
+        note: tx.note || '',
+        invoiceNo: tx.invoiceNo,
+      };
+    });
+    console.log(`[csvImport/parseCsvTransactions] Done - detectedTaiwanInvoice=${drafts.length}`);
+    return drafts;
+  }
   const matrix = parseCsvMatrix(csvText);
   const drafts = mapRowsToTransactions(matrix);
   console.log(`[csvImport/parseCsvTransactions] Done - count=${drafts.length}`);

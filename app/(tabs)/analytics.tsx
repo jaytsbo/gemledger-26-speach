@@ -25,10 +25,13 @@ import Svg, {
 import {
   ArrowDownRight,
   ArrowUpRight,
+  BarChart3,
   Calendar,
   Check,
   ChevronLeft,
   ChevronRight,
+  FolderKanban,
+  Hash,
   TrendingDown,
   TrendingUp,
   Wallet,
@@ -39,6 +42,7 @@ import { LedgerIcon } from '../../src/components/LedgerIcon';
 import { TrendBarChart } from '../../src/components/TrendBarChart';
 import { AnimatedMoneyText } from '../../src/components/ui/AnimatedMoneyText';
 import { CyberNeuralBackground } from '../../src/components/ui/CyberNeuralBackground';
+import { EmptyStateCard } from '../../src/components/ui/EmptyStateCard';
 import { HudReticle, MONO_FONT } from '../../src/components/ui/HudReticle';
 import { SettingsGearButton } from '../../src/components/ui/SettingsGearButton';
 import { SpringPressable } from '../../src/components/ui/SpringPressable';
@@ -65,6 +69,10 @@ import {
 } from '../../src/utils/analytics';
 import { formatMoney } from '../../src/utils/currency';
 import { getLocalDateOffset } from '../../src/utils/dateTime';
+import {
+  computeProjectBreakdown,
+  computeTagBreakdown,
+} from '../../src/utils/reimbursement';
 
 const DOUBLE_TAP_DELAY_MS = 300;
 
@@ -105,6 +113,7 @@ export default function AnalyticsScreen() {
   const exchangeRates = useLedgerStore((s) => s.exchangeRates);
   const baseCurrency = useLedgerStore((s) => s.baseCurrency);
   const setFilter = useLedgerStore((s) => s.setFilter);
+  const resetToSeedData = useLedgerStore((s) => s.resetToSeedData);
 
   const [todayStr, setTodayStr] = useState(() => getLocalDateOffset(0));
   const [yesterdayStr, setYesterdayStr] = useState(() => getLocalDateOffset(-1));
@@ -131,6 +140,9 @@ export default function AnalyticsScreen() {
   const [dimension, setDimension] = useState<BreakdownDimension>('category');
   const [selectedSlice, setSelectedSlice] = useState<SelectedBreakdown>(null);
   const [activeSlide, setActiveSlide] = useState(0);
+  const [isSeeding, setIsSeeding] = useState(false);
+  const [seedError, setSeedError] = useState<string | null>(null);
+  const isSeedingRef = useRef(false);
   const carouselRef = useRef<ScrollView>(null);
   const scrollSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTapRef = useRef<{ dimension: BreakdownDimension; key: string; time: number } | null>(null);
@@ -224,6 +236,73 @@ export default function AnalyticsScreen() {
       color: getCategoryMeta(item.key, preset).color,
     }));
   }, [rawBreakdownStats, dimension, isChiikawa, preset]);
+
+  const tagBreakdownStats = useMemo(
+    () => computeTagBreakdown(scopedTransactions, baseCurrency, exchangeRates),
+    [scopedTransactions, baseCurrency, exchangeRates],
+  );
+
+  const projectBreakdownStats = useMemo(() => {
+    const projects = settings.projects ?? [];
+    if (projects.length === 0) return [];
+    return computeProjectBreakdown(
+      scopedTransactions,
+      projects,
+      baseCurrency,
+      exchangeRates,
+    ).filter((p) => p.count > 0);
+  }, [scopedTransactions, settings.projects, baseCurrency, exchangeRates]);
+
+  const showTagProjectCard =
+    tagBreakdownStats.length > 0 || projectBreakdownStats.length > 0;
+
+  const handleDrilldownTag = useCallback(
+    (tag: string) => {
+      if (Platform.OS !== 'web') {
+        Haptics.selectionAsync().catch(() => {});
+      }
+      console.log(`[AnalyticsScreen/tagDrilldown] Navigate - Tag:#${tag}`);
+      setFilter({
+        year: 'ALL',
+        month: 'ALL',
+        date: '',
+        account: 'ALL',
+        category: 'ALL',
+        currency: 'ALL',
+        searchQuery: '',
+        flow: 'ALL',
+        tag,
+        projectId: undefined,
+        reimbursementOnly: false,
+      });
+      router.push('/(tabs)');
+    },
+    [router, setFilter],
+  );
+
+  const handleDrilldownProject = useCallback(
+    (projectId: string) => {
+      if (Platform.OS !== 'web') {
+        Haptics.selectionAsync().catch(() => {});
+      }
+      console.log(`[AnalyticsScreen/projectDrilldown] Navigate - Project:${projectId}`);
+      setFilter({
+        year: 'ALL',
+        month: 'ALL',
+        date: '',
+        account: 'ALL',
+        category: 'ALL',
+        currency: 'ALL',
+        searchQuery: '',
+        flow: 'ALL',
+        tag: undefined,
+        projectId,
+        reimbursementOnly: false,
+      });
+      router.push('/(tabs)');
+    },
+    [router, setFilter],
+  );
 
   const isScreenActive = useScreenActive();
   const orbOpacityAnim = useRef(new Animated.Value(0.35)).current;
@@ -468,6 +547,38 @@ export default function AnalyticsScreen() {
     setActiveSlide(slideIndex);
   };
 
+  const handleLoadSeedData = useCallback(async () => {
+    if (isSeedingRef.current) return;
+    isSeedingRef.current = true;
+    setIsSeeding(true);
+    setSeedError(null);
+    console.log('[AnalyticsScreen/loadSeed] Start - Loading sample seed data');
+    try {
+      await resetToSeedData();
+      console.log('[AnalyticsScreen/loadSeed] Done - Sample seed data loaded');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '載入範例資料失敗，請稍後再試';
+      console.warn('[AnalyticsScreen/loadSeed] Error -', msg);
+      setSeedError(msg);
+    } finally {
+      isSeedingRef.current = false;
+      setIsSeeding(false);
+    }
+  }, [resetToSeedData]);
+
+  const handleResetPeriodFilter = useCallback(() => {
+    if (Platform.OS !== 'web') {
+      Haptics.selectionAsync().catch(() => {});
+    }
+    console.log(
+      `[AnalyticsScreen/resetPeriod] Reset - From:${timeMode}/${selectedTimeValue} -> all`,
+    );
+    lastTapRef.current = null;
+    setTimeMode('all');
+    setSelectedTimeValue('ALL');
+    setSelectedSlice(null);
+  }, [timeMode, selectedTimeValue]);
+
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
       <CyberNeuralBackground />
@@ -537,6 +648,51 @@ export default function AnalyticsScreen() {
           </View>
         </View>
 
+        {scopedTransactions.length === 0 ? (
+          <View style={styles.emptyWrap}>
+            <EmptyStateCard
+              icon={<BarChart3 size={26} color={colors.primary} strokeWidth={2.1} />}
+              title={
+                transactions.length === 0
+                  ? '尚無任何收支紀錄'
+                  : `${timePillLabel} 尚無交易紀錄`
+              }
+              description={
+                transactions.length === 0
+                  ? '記下第一筆收入或支出後，即可在此檢視淨現金流、分類結構圓餅圖與收支趨勢圖。'
+                  : '目前選擇的時間區間沒有符合條件的收支資料，你可以快速補記一筆，或重設期間篩選查看全部歷史分析。'
+              }
+              primaryAction={{
+                label: '快速記一筆',
+                onPress: () => {
+                  console.log('[AnalyticsScreen/emptyCta] Navigate - /quick-add');
+                  router.push('/quick-add');
+                },
+                accessibilityLabel: '前往快速記一筆新增交易',
+              }}
+              secondaryAction={
+                transactions.length === 0
+                  ? {
+                      label: '載入範例資料試用',
+                      onPress: handleLoadSeedData,
+                      loading: isSeeding,
+                      accessibilityLabel: '載入範例資料試用',
+                    }
+                  : {
+                      label: '重設期間篩選',
+                      onPress: handleResetPeriodFilter,
+                      accessibilityLabel: '重設期間篩選以查看全部期間交易',
+                    }
+              }
+            />
+            {seedError && transactions.length === 0 ? (
+              <Text style={[styles.emptyErrorText, { color: colors.expense }]}>
+                {seedError}
+              </Text>
+            ) : null}
+          </View>
+        ) : (
+          <>
         {/* Net Cashflow + Income/Expense Summary Card (Upper Electric Cyan Core) */}
         <View
           style={[
@@ -1049,6 +1205,255 @@ export default function AnalyticsScreen() {
             </View>
           )}
         </View>
+
+        {/* Conditional #Tags & Projects Breakdown Card */}
+        {showTagProjectCard ? (
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: colors.card,
+                borderRadius: radius.card,
+                borderWidth: isChiikawa ? 1.5 : 1,
+                borderColor: isChiikawa ? colors.cardBorder : colors.cardBorder,
+                shadowColor: isChiikawa ? colors.shadow : colors.primary,
+                shadowOffset: { width: 0, height: isChiikawa ? 5 : 2 },
+                shadowOpacity: isChiikawa ? (isDark ? 0.25 : 0.08) : isDark ? 0.2 : 0.06,
+                shadowRadius: isChiikawa ? 12 : 10,
+                elevation: 2,
+              },
+            ]}
+          >
+            <HudReticle variant="primary" />
+            <View style={styles.sectionHeader}>
+              <Text style={[styles.cardTitle, { color: colors.text }]}>
+                #標籤與專案支出
+              </Text>
+              <Text style={[styles.tpHintText, { color: colors.textMuted }]}>
+                點擊查看明細
+              </Text>
+            </View>
+
+            {tagBreakdownStats.length > 0 ? (
+              <View style={styles.tpSection}>
+                <View style={styles.tpSubHeader}>
+                  <Hash size={13} color={colors.primary} />
+                  <Text style={[styles.tpSubTitle, { color: colors.textSecondary }]}>
+                    標籤支出
+                  </Text>
+                </View>
+                <View style={styles.rankingList}>
+                  {tagBreakdownStats.map((item) => (
+                    <SpringPressable
+                      key={`tag-${item.tag}`}
+                      pressedScale={0.98}
+                      haptic="selection"
+                      onPress={() => handleDrilldownTag(item.tag)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`查看標籤 ${item.tag} 的明細`}
+                      style={[
+                        styles.rankingRow,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.cardBorder,
+                          borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
+                          borderWidth: isChiikawa ? 1.5 : 1,
+                        },
+                      ]}
+                    >
+                      <View style={styles.rankingTop}>
+                        <View style={styles.rankingLeft}>
+                          <View
+                            style={[
+                              styles.catIconBadge,
+                              {
+                                backgroundColor: colors.primaryBg,
+                                borderColor: colors.primaryGlow,
+                                borderRadius: isChiikawa ? 12 : HUD_RADIUS,
+                              },
+                            ]}
+                          >
+                            <Hash size={15} color={colors.primary} />
+                          </View>
+                          <View style={styles.rankingNameCol}>
+                            <Text
+                              numberOfLines={1}
+                              style={[styles.catName, { color: colors.text }]}
+                            >
+                              #{item.tag}
+                            </Text>
+                            <Text style={[styles.catCount, { color: colors.textMuted }]}>
+                              {item.count} 筆交易
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={styles.rankingRight}>
+                          <Text style={[styles.catAmount, { color: colors.text }]}>
+                            {formatMoney(item.amount, baseCurrency)}
+                          </Text>
+                          <View
+                            style={[
+                              styles.pctPill,
+                              {
+                                backgroundColor: colors.primaryBg,
+                                borderColor: colors.primaryGlow,
+                                borderRadius: isChiikawa ? 999 : 4,
+                              },
+                            ]}
+                          >
+                            <Text style={[styles.pctText, { color: colors.primary }]}>
+                              {item.percentage.toFixed(1)}%
+                            </Text>
+                          </View>
+                        </View>
+                      </View>
+                      <View
+                        style={[
+                          styles.catBarTrack,
+                          {
+                            backgroundColor: colors.surfaceElevated,
+                            borderRadius: isChiikawa ? 999 : 2,
+                          },
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.catBarFill,
+                            {
+                              width: `${Math.min(100, Math.max(2, item.percentage))}%`,
+                              backgroundColor: colors.primary,
+                              borderRadius: isChiikawa ? 999 : 2,
+                            },
+                          ]}
+                        />
+                      </View>
+                    </SpringPressable>
+                  ))}
+                </View>
+              </View>
+            ) : null}
+
+            {projectBreakdownStats.length > 0 ? (
+              <View
+                style={[
+                  styles.tpSection,
+                  tagBreakdownStats.length > 0 && { marginTop: 14 },
+                ]}
+              >
+                <View style={styles.tpSubHeader}>
+                  <FolderKanban size={13} color={colors.accent} />
+                  <Text style={[styles.tpSubTitle, { color: colors.textSecondary }]}>
+                    專案支出
+                  </Text>
+                </View>
+                <View style={styles.rankingList}>
+                  {projectBreakdownStats.map((proj) => {
+                    const projColor = proj.color || colors.primary;
+                    const ratio =
+                      proj.budgetLimit && proj.budgetLimit > 0
+                        ? Math.min(100, (proj.spent / proj.budgetLimit) * 100)
+                        : null;
+                    return (
+                      <SpringPressable
+                        key={`proj-${proj.projectId}`}
+                        pressedScale={0.98}
+                        haptic="selection"
+                        onPress={() => handleDrilldownProject(proj.projectId)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`查看專案 ${proj.name} 的明細`}
+                        style={[
+                          styles.rankingRow,
+                          {
+                            backgroundColor: colors.surface,
+                            borderColor: colors.cardBorder,
+                            borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
+                            borderWidth: isChiikawa ? 1.5 : 1,
+                          },
+                        ]}
+                      >
+                        <View style={styles.rankingTop}>
+                          <View style={styles.rankingLeft}>
+                            <View
+                              style={[
+                                styles.catIconBadge,
+                                {
+                                  backgroundColor: `${projColor}1F`,
+                                  borderColor: `${projColor}55`,
+                                  borderRadius: isChiikawa ? 12 : HUD_RADIUS,
+                                },
+                              ]}
+                            >
+                              <FolderKanban size={15} color={projColor} />
+                            </View>
+                            <View style={styles.rankingNameCol}>
+                              <Text
+                                numberOfLines={1}
+                                style={[styles.catName, { color: colors.text }]}
+                              >
+                                {proj.name}
+                              </Text>
+                              <Text style={[styles.catCount, { color: colors.textMuted }]}>
+                                {proj.count} 筆交易
+                                {proj.budgetLimit
+                                  ? ` · 預算 ${formatMoney(proj.budgetLimit, baseCurrency)}`
+                                  : ''}
+                              </Text>
+                            </View>
+                          </View>
+                          <View style={styles.rankingRight}>
+                            <Text style={[styles.catAmount, { color: colors.text }]}>
+                              {formatMoney(proj.spent, baseCurrency)}
+                            </Text>
+                            {ratio !== null ? (
+                              <View
+                                style={[
+                                  styles.pctPill,
+                                  {
+                                    backgroundColor: `${projColor}1F`,
+                                    borderColor: `${projColor}55`,
+                                    borderRadius: isChiikawa ? 999 : 4,
+                                  },
+                                ]}
+                              >
+                                <Text style={[styles.pctText, { color: projColor }]}>
+                                  {ratio.toFixed(0)}%
+                                </Text>
+                              </View>
+                            ) : null}
+                          </View>
+                        </View>
+                        {ratio !== null ? (
+                          <View
+                            style={[
+                              styles.catBarTrack,
+                              {
+                                backgroundColor: colors.surfaceElevated,
+                                borderRadius: isChiikawa ? 999 : 2,
+                              },
+                            ]}
+                          >
+                            <View
+                              style={[
+                                styles.catBarFill,
+                                {
+                                  width: `${Math.min(100, Math.max(2, ratio))}%`,
+                                  backgroundColor: projColor,
+                                  borderRadius: isChiikawa ? 999 : 2,
+                                },
+                              ]}
+                            />
+                          </View>
+                        ) : null}
+                      </SpringPressable>
+                    );
+                  })}
+                </View>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+          </>
+        )}
       </ScrollView>
 
       {/* Tactical Time Filter Modal */}
@@ -1239,6 +1644,14 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+  },
+  emptyWrap: {
+    gap: 8,
+  },
+  emptyErrorText: {
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
   },
   card: {
     position: 'relative',
@@ -1481,6 +1894,25 @@ const styles = StyleSheet.create({
   catBarFill: {
     height: '100%',
     borderRadius: 2,
+  },
+  tpHintText: {
+    fontFamily: MONO_FONT,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  tpSection: {
+    gap: 4,
+  },
+  tpSubHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 2,
+  },
+  tpSubTitle: {
+    fontFamily: MONO_FONT,
+    fontSize: 12,
+    fontWeight: '700',
   },
   modalBackdrop: {
     flex: 1,

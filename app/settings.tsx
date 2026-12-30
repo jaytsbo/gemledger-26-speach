@@ -1,28 +1,38 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Constants from 'expo-constants';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { Href, useFocusEffect, useRouter } from 'expo-router';
 import {
+  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   AlertTriangle,
+  Archive,
+  ArchiveRestore,
   ArrowLeft,
   Bot,
+  Briefcase,
   Check,
   CheckCircle2,
   ChevronRight,
+  Cloud,
   Coins,
   Download,
   FolderKanban,
   Moon,
+  Plus,
+  Repeat,
   RotateCcw,
   Smartphone,
   Sun,
+  Trash2,
   Upload,
   Wallet,
   X,
@@ -31,20 +41,25 @@ import { ChiikawaCharacterSprite } from '@/components/chiikawa/ChiikawaCharacter
 import { AccountManagerModal } from '@/components/settings/AccountManagerModal';
 import { AdvancedAiModal } from '@/components/settings/AdvancedAiModal';
 import { CategoryManagerModal } from '@/components/settings/CategoryManagerModal';
+import { CloudSyncModal } from '@/components/settings/CloudSyncModal';
 import { ConfirmResetModal } from '@/components/settings/ConfirmResetModal';
 import { CurrencyFxModal } from '@/components/settings/CurrencyFxModal';
 import { ExportBackupModal } from '@/components/settings/ExportBackupModal';
 import { ImportDataModal } from '@/components/settings/ImportDataModal';
+import { SettingsModalFrame } from '@/components/settings/SettingsModalFrame';
 import { FeedbackState } from '@/components/settings/settingsHelpers';
 import { CyberNeuralBackground } from '@/components/ui/CyberNeuralBackground';
 import { HudCard, MONO_FONT } from '@/components/ui/HudReticle';
 import { SpringPressable } from '@/components/ui/SpringPressable';
 import { ApiService } from '@/services/apiService';
+import { loadCloudSyncConfig } from '@/services/cloudSyncService';
 import { useLedgerStore } from '@/store/useLedgerStore';
 import { ThemeMode } from '@/theme/colors';
 import { useAppTheme } from '@/theme/ThemeContext';
-import { ChiikawaMascotSetting, ThemePreset } from '@/types/ledger';
+import { ChiikawaMascotSetting, ProjectLedger, ThemePreset } from '@/types/ledger';
+import { AUTO_COMMIT_CAP_PRESETS, sanitizeAiAutoCommit } from '@/utils/aiAutoCommit';
 import { DEFAULT_CHIIKAWA_COMPANION, getIntimacyLevel } from '@/utils/chiikawaCompanion';
+import { formatMoney, getCurrencySymbol } from '@/utils/currency';
 
 interface ThemePresetOption {
   id: ThemePreset;
@@ -109,11 +124,23 @@ type ActiveModal =
   | 'currency'
   | 'accounts'
   | 'categories'
+  | 'projects'
+  | 'cloudSync'
   | 'import'
   | 'export'
   | 'ai'
   | 'reset'
   | null;
+
+const PROJECT_COLOR_PRESETS: ReadonlyArray<string> = [
+  '#10B981',
+  '#3B82F6',
+  '#8B5CF6',
+  '#F59E0B',
+  '#EF4444',
+  '#EC4899',
+  '#14B8A6',
+];
 
 interface SettingRowProps {
   icon: React.ReactNode;
@@ -124,6 +151,10 @@ interface SettingRowProps {
   valueColor?: string;
   valueBg?: string;
   valueBorderColor?: string;
+  badge?: string;
+  badgeColor?: string;
+  badgeBg?: string;
+  badgeBorderColor?: string;
   danger?: boolean;
   isLast?: boolean;
   onPress: () => void;
@@ -138,6 +169,10 @@ function SettingRow({
   valueColor,
   valueBg,
   valueBorderColor,
+  badge,
+  badgeColor,
+  badgeBg,
+  badgeBorderColor,
   danger,
   isLast,
   onPress,
@@ -175,6 +210,26 @@ function SettingRow({
       >
         {label}
       </Text>
+      {badge ? (
+        <View
+          style={[
+            styles.valueBadge,
+            {
+              backgroundColor: badgeBg ?? colors.warningBg,
+              borderColor: badgeBorderColor ?? colors.warning,
+              borderRadius: radius.sm,
+              borderWidth,
+            },
+          ]}
+        >
+          <Text
+            style={[styles.rowValue, { color: badgeColor ?? colors.warning }]}
+            numberOfLines={1}
+          >
+            {badge}
+          </Text>
+        </View>
+      ) : null}
       {value ? (
         <View
           style={[
@@ -207,9 +262,17 @@ export default function SettingsScreen() {
   const settings = useLedgerStore((s) => s.settings);
   const baseCurrency = useLedgerStore((s) => s.baseCurrency);
   const setChiikawaCharacter = useLedgerStore((s) => s.setChiikawaCharacter);
+  const updateSettings = useLedgerStore((s) => s.updateSettings);
+  const saveProjects = useLedgerStore((s) => s.saveProjects);
 
   const companion = settings.chiikawaCompanion ?? DEFAULT_CHIIKAWA_COMPANION;
   const level = getIntimacyLevel(companion.intimacyExp);
+  const autoCommitConfig = sanitizeAiAutoCommit(settings.aiAutoCommit);
+  const baseCurrencySymbol = getCurrencySymbol(baseCurrency);
+  const recurringRules = settings.recurringRules ?? [];
+  const pendingRecurringDrafts = settings.pendingRecurringDrafts ?? [];
+  const projects = settings.projects ?? [];
+  const activeProjectCount = projects.filter((p) => !p.archived).length;
 
   const handleSelectPreset = useCallback(
     (next: ThemePreset) => {
@@ -242,6 +305,14 @@ export default function SettingsScreen() {
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [hasUserApiKey, setHasUserApiKey] = useState(false);
+  const [hasCloudSync, setHasCloudSync] = useState(false);
+
+  const [newProjectName, setNewProjectName] = useState('');
+  const [newProjectColor, setNewProjectColor] = useState<string>(PROJECT_COLOR_PRESETS[0]);
+  const [newProjectBudget, setNewProjectBudget] = useState('');
+  const [projectInlineFeedback, setProjectInlineFeedback] = useState<FeedbackState | null>(null);
+  const [projectBusy, setProjectBusy] = useState(false);
+  const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState<string | null>(null);
 
   const appVersion = Constants.expoConfig?.version ?? '2.0.4';
 
@@ -258,6 +329,153 @@ export default function SettingsScreen() {
     setFeedback(fb);
   }, []);
 
+  const handleCloseProjectsModal = useCallback(() => {
+    setActiveModal(null);
+    setNewProjectName('');
+    setNewProjectBudget('');
+    setProjectInlineFeedback(null);
+    setConfirmDeleteProjectId(null);
+  }, []);
+
+  const handleAddProject = useCallback(async () => {
+    if (projectBusy) return;
+    const cleanName = newProjectName.trim();
+    if (!cleanName) {
+      setProjectInlineFeedback({ type: 'error', message: '請輸入專案名稱' });
+      return;
+    }
+    let budgetLimit: number | undefined;
+    const budgetText = newProjectBudget.trim();
+    if (budgetText.length > 0) {
+      const parsed = Number(budgetText);
+      if (!Number.isFinite(parsed) || parsed <= 0) {
+        setProjectInlineFeedback({ type: 'error', message: '預算上限須為大於 0 的數字' });
+        return;
+      }
+      budgetLimit = parsed;
+    }
+    const nextProject: ProjectLedger = {
+      id: `proj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      color: newProjectColor,
+      ...(budgetLimit !== undefined ? { budgetLimit, currency: baseCurrency } : {}),
+      archived: false,
+    };
+    setProjectBusy(true);
+    setProjectInlineFeedback(null);
+    console.log(
+      `[Settings/ProjectModal] Add - name=${cleanName}, color=${newProjectColor}, budget=${budgetLimit ?? 'none'}`,
+    );
+    try {
+      await saveProjects([...projects, nextProject]);
+      setNewProjectName('');
+      setNewProjectBudget('');
+      const fb: FeedbackState = { type: 'success', message: `已新增專案「${cleanName}」` };
+      setProjectInlineFeedback(fb);
+      showFeedback(fb);
+    } catch (err) {
+      setProjectInlineFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : '新增專案失敗',
+      });
+    } finally {
+      setProjectBusy(false);
+    }
+  }, [baseCurrency, newProjectBudget, newProjectColor, newProjectName, projectBusy, projects, saveProjects, showFeedback]);
+
+  const handleToggleProjectArchive = useCallback(
+    async (project: ProjectLedger) => {
+      if (projectBusy) return;
+      setProjectBusy(true);
+      setProjectInlineFeedback(null);
+      const nextArchived = !project.archived;
+      console.log(
+        `[Settings/ProjectModal] ToggleArchive - id=${project.id}, archived=${nextArchived}`,
+      );
+      try {
+        const nextProjects = projects.map((item) =>
+          item.id === project.id ? { ...item, archived: nextArchived } : item,
+        );
+        await saveProjects(nextProjects);
+        const fb: FeedbackState = {
+          type: 'success',
+          message: nextArchived
+            ? `已封存專案「${project.name}」`
+            : `已解除封存「${project.name}」`,
+        };
+        setProjectInlineFeedback(fb);
+        showFeedback(fb);
+      } catch (err) {
+        setProjectInlineFeedback({
+          type: 'error',
+          message: err instanceof Error ? err.message : '更新專案狀態失敗',
+        });
+      } finally {
+        setProjectBusy(false);
+      }
+    },
+    [projectBusy, projects, saveProjects, showFeedback],
+  );
+
+  const handleDeleteProject = useCallback(
+    async (project: ProjectLedger) => {
+      if (projectBusy) return;
+      setProjectBusy(true);
+      setProjectInlineFeedback(null);
+      console.log(`[Settings/ProjectModal] Delete - id=${project.id}, name=${project.name}`);
+      try {
+        const nextProjects = projects.filter((item) => item.id !== project.id);
+        await saveProjects(nextProjects);
+        setConfirmDeleteProjectId(null);
+        const fb: FeedbackState = { type: 'success', message: `已刪除專案「${project.name}」` };
+        setProjectInlineFeedback(fb);
+        showFeedback(fb);
+      } catch (err) {
+        setProjectInlineFeedback({
+          type: 'error',
+          message: err instanceof Error ? err.message : '刪除專案失敗',
+        });
+      } finally {
+        setProjectBusy(false);
+      }
+    },
+    [projectBusy, projects, saveProjects, showFeedback],
+  );
+
+  const handleToggleAutoCommit = useCallback(
+    async (enabled: boolean) => {
+      const next = sanitizeAiAutoCommit({ ...autoCommitConfig, enabled });
+      console.log(
+        `[Settings/handleToggleAutoCommit] Update - enabled=${next.enabled}, maxAmountBase=${next.maxAmountBase}`,
+      );
+      try {
+        await updateSettings({ aiAutoCommit: next });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '儲存自動入帳設定失敗';
+        console.warn('[Settings/handleToggleAutoCommit] Error -', msg);
+        showFeedback({ type: 'error', message: msg });
+      }
+    },
+    [autoCommitConfig, showFeedback, updateSettings],
+  );
+
+  const handleSelectAutoCommitCap = useCallback(
+    async (maxAmountBase: number) => {
+      const next = sanitizeAiAutoCommit({ ...autoCommitConfig, maxAmountBase });
+      console.log(
+        `[Settings/handleSelectAutoCommitCap] Update - enabled=${next.enabled}, maxAmountBase=${next.maxAmountBase}`,
+      );
+      try {
+        await updateSettings({ aiAutoCommit: next });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '儲存金額上限失敗';
+        console.warn('[Settings/handleSelectAutoCommitCap] Error -', msg);
+        showFeedback({ type: 'error', message: msg });
+      }
+    },
+    [autoCommitConfig, showFeedback, updateSettings],
+  );
+
   useEffect(() => {
     if (!feedback) return;
     const timer = setTimeout(() => setFeedback(null), 4500);
@@ -270,9 +488,13 @@ export default function SettingsScreen() {
       (async () => {
         try {
           const userKey = await ApiService.getGeminiApiKey();
-          console.log(`[Settings/SettingsScreen] FocusSyncUserApiKey - hasKey=${Boolean(userKey)}`);
+          const syncCfg = loadCloudSyncConfig();
+          console.log(
+            `[Settings/SettingsScreen] FocusSyncUserApiKey - hasKey=${Boolean(userKey)}, hasCloudSync=${Boolean(syncCfg?.token)}`,
+          );
           if (active) {
             setHasUserApiKey(Boolean(userKey));
+            setHasCloudSync(Boolean(syncCfg?.token));
           }
         } catch (err) {
           console.warn('[Settings/SettingsScreen] FocusSyncUserApiKeyFailed -', err);
@@ -683,8 +905,32 @@ export default function SettingsScreen() {
                 iconBorderColor={colors.border}
                 label="分類管理"
                 value={`${settings.categories.length} 個分類`}
-                isLast
                 onPress={() => setActiveModal('categories')}
+              />
+              <SettingRow
+                icon={<Repeat size={17} color={colors.primary} />}
+                iconBg={colors.primaryBg}
+                iconBorderColor={colors.primary}
+                label="固定收支與分期"
+                value={`${recurringRules.length} 條規則`}
+                badge={
+                  pendingRecurringDrafts.length > 0
+                    ? `${pendingRecurringDrafts.length} 筆待確認`
+                    : undefined
+                }
+                badgeColor={colors.warning}
+                badgeBg={colors.warningBg}
+                badgeBorderColor={colors.warning}
+                onPress={() => router.push('/recurring' as Href)}
+              />
+              <SettingRow
+                icon={<Briefcase size={17} color={colors.accent} />}
+                iconBg={colors.accentBg}
+                iconBorderColor={colors.accent}
+                label="專案帳本管理"
+                value={`${activeProjectCount} / ${projects.length} 個專案`}
+                isLast
+                onPress={() => setActiveModal('projects')}
               />
             </View>
           </HudCard>
@@ -713,6 +959,80 @@ export default function SettingsScreen() {
           </HudCard>
         </View>
 
+        {/* Group 2.5: AI 自動入帳（5 秒可撤銷） */}
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.sectionHeader, { color: colors.accent }]}>
+            AI 自動入帳（5 秒可撤銷）
+          </Text>
+          <HudCard variant="accent" style={styles.appearanceCard}>
+            <View style={styles.autoCommitToggleRow}>
+              <View style={styles.autoCommitTextCol}>
+                <Text style={[styles.autoCommitTitle, { color: colors.text }]}>
+                  單筆解析成功自動寫入
+                </Text>
+                <Text style={[styles.autoCommitDesc, { color: colors.textSecondary }]}>
+                  僅限單筆非離線備援、欄位完整且金額未超過上限時自動入帳，並顯示 5 秒撤銷列。
+                </Text>
+              </View>
+              <Switch
+                value={autoCommitConfig.enabled}
+                onValueChange={handleToggleAutoCommit}
+                accessibilityLabel="啟用 AI 自動入帳（5 秒可撤銷）"
+                trackColor={{ false: colors.chipBg, true: colors.primary }}
+                thumbColor={autoCommitConfig.enabled ? colors.onPrimary : colors.textMuted}
+              />
+            </View>
+
+            <View
+              style={[
+                styles.autoCommitCapBlock,
+                { borderTopColor: colors.divider },
+                !autoCommitConfig.enabled && styles.autoCommitCapDimmed,
+              ]}
+            >
+              <Text style={[styles.autoCommitCapLabel, { color: colors.textSecondary }]}>
+                自動入帳單筆金額上限（{baseCurrency}）
+              </Text>
+              <View style={styles.autoCommitCapRow}>
+                {AUTO_COMMIT_CAP_PRESETS.map((cap) => {
+                  const active = autoCommitConfig.maxAmountBase === cap;
+                  const label = `${baseCurrencySymbol}${cap.toLocaleString('en-US')}`;
+                  return (
+                    <SpringPressable
+                      key={cap}
+                      onPress={() => handleSelectAutoCommitCap(cap)}
+                      pressedScale={0.96}
+                      haptic="selection"
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={`自動入帳上限 ${label}`}
+                      style={[
+                        styles.autoCommitCapPill,
+                        {
+                          backgroundColor: active ? colors.primary : colors.surfaceElevated,
+                          borderColor: active ? colors.primary : colors.cardBorder,
+                          borderRadius: radius.sm,
+                          borderWidth,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.autoCommitCapText,
+                          { color: active ? colors.onPrimary : colors.textSecondary },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {label}
+                      </Text>
+                    </SpringPressable>
+                  );
+                })}
+              </View>
+            </View>
+          </HudCard>
+        </View>
+
         {/* Group 3: 資料與備份 */}
         <View style={styles.sectionBlock}>
           <Text style={[styles.sectionHeader, { color: colors.primary }]}>
@@ -720,6 +1040,17 @@ export default function SettingsScreen() {
           </Text>
           <HudCard variant="primary" style={styles.groupCard}>
             <View style={[styles.groupInner, { borderRadius: radius.card }]}>
+              <SettingRow
+                icon={<Cloud size={17} color={colors.primary} />}
+                iconBg={colors.primaryBg}
+                iconBorderColor={colors.primary}
+                label="雲端 E2E 同步與發票載具"
+                value={hasCloudSync ? '已連線' : '未設定'}
+                valueColor={hasCloudSync ? colors.income : colors.textSecondary}
+                valueBg={hasCloudSync ? colors.incomeBg : colors.surfaceElevated}
+                valueBorderColor={hasCloudSync ? colors.income : colors.border}
+                onPress={() => setActiveModal('cloudSync')}
+              />
               <SettingRow
                 icon={<Upload size={17} color={colors.income} />}
                 iconBg={colors.incomeBg}
@@ -770,6 +1101,303 @@ export default function SettingsScreen() {
         visible={activeModal === 'categories'}
         onClose={() => setActiveModal(null)}
         onFeedback={showFeedback}
+      />
+      <SettingsModalFrame
+        visible={activeModal === 'projects'}
+        title="專案帳本管理"
+        subtitle={`啟用中 ${activeProjectCount} 個 · 共 ${projects.length} 個專案`}
+        onClose={handleCloseProjectsModal}
+        accentVariant="accent"
+      >
+        {projectInlineFeedback ? (
+          <View
+            style={[
+              styles.feedbackBanner,
+              {
+                backgroundColor:
+                  projectInlineFeedback.type === 'success' ? colors.incomeBg : colors.expenseBg,
+                borderColor:
+                  projectInlineFeedback.type === 'success' ? colors.income : colors.expense,
+                borderRadius: radius.sm,
+                borderWidth,
+              },
+            ]}
+          >
+            {projectInlineFeedback.type === 'success' ? (
+              <CheckCircle2 size={15} color={colors.income} />
+            ) : (
+              <AlertTriangle size={15} color={colors.expense} />
+            )}
+            <Text
+              style={[
+                styles.feedbackText,
+                {
+                  color:
+                    projectInlineFeedback.type === 'success' ? colors.income : colors.expense,
+                },
+              ]}
+            >
+              {projectInlineFeedback.message}
+            </Text>
+          </View>
+        ) : null}
+
+        {/* Add Project Form */}
+        <View
+          style={[
+            styles.projectFormCard,
+            {
+              backgroundColor: colors.surfaceElevated,
+              borderColor: colors.border,
+              borderRadius: radius.md,
+              borderWidth,
+            },
+          ]}
+        >
+          <Text style={[styles.projectFormTitle, { color: colors.text }]}>新增專案帳本</Text>
+          <TextInput
+            value={newProjectName}
+            onChangeText={setNewProjectName}
+            placeholder="例如：日本旅行、居家裝修"
+            placeholderTextColor={colors.textMuted}
+            style={[
+              styles.projectInput,
+              {
+                color: colors.text,
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                borderRadius: radius.sm,
+                borderWidth,
+              },
+            ]}
+          />
+          <View style={styles.projectColorRow}>
+            {PROJECT_COLOR_PRESETS.map((hex) => {
+              const selected = newProjectColor === hex;
+              return (
+                <Pressable
+                  key={hex}
+                  onPress={() => setNewProjectColor(hex)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`選擇顏色 ${hex}`}
+                  style={[
+                    styles.projectColorDotOuter,
+                    {
+                      borderColor: selected ? colors.text : 'transparent',
+                    },
+                  ]}
+                >
+                  <View style={[styles.projectColorDotInner, { backgroundColor: hex }]} />
+                </Pressable>
+              );
+            })}
+          </View>
+          <View style={styles.projectBudgetAddRow}>
+            <TextInput
+              value={newProjectBudget}
+              onChangeText={setNewProjectBudget}
+              placeholder={`預算上限（選填，${baseCurrency}）`}
+              placeholderTextColor={colors.textMuted}
+              keyboardType="decimal-pad"
+              style={[
+                styles.projectInput,
+                styles.projectBudgetInput,
+                {
+                  color: colors.text,
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                  borderRadius: radius.sm,
+                  borderWidth,
+                },
+              ]}
+            />
+            <SpringPressable
+              onPress={handleAddProject}
+              disabled={projectBusy}
+              pressedScale={0.96}
+              haptic="light"
+              style={[
+                styles.projectAddBtn,
+                {
+                  backgroundColor: colors.accent,
+                  borderRadius: radius.sm,
+                  opacity: projectBusy ? 0.65 : 1,
+                },
+              ]}
+            >
+              {projectBusy ? (
+                <ActivityIndicator size="small" color={colors.onPrimary} />
+              ) : (
+                <>
+                  <Plus size={15} color={colors.onPrimary} strokeWidth={2.5} />
+                  <Text style={[styles.projectAddBtnText, { color: colors.onPrimary }]}>新增</Text>
+                </>
+              )}
+            </SpringPressable>
+          </View>
+        </View>
+
+        {/* Project List */}
+        {projects.length === 0 ? (
+          <Text style={[styles.projectEmptyText, { color: colors.textMuted }]}>
+            尚未建立任何專案帳本
+          </Text>
+        ) : (
+          <View style={styles.projectList}>
+            {projects.map((proj) => {
+              const isConfirmingDelete = confirmDeleteProjectId === proj.id;
+              return (
+                <View
+                  key={proj.id}
+                  style={[
+                    styles.projectItemRow,
+                    {
+                      backgroundColor: colors.surfaceElevated,
+                      borderColor: colors.border,
+                      borderRadius: radius.md,
+                      borderWidth,
+                      opacity: proj.archived ? 0.72 : 1,
+                    },
+                  ]}
+                >
+                  <View style={styles.projectItemInfo}>
+                    <View
+                      style={[
+                        styles.projectListDot,
+                        { backgroundColor: proj.color || colors.accent },
+                      ]}
+                    />
+                    <View style={styles.projectItemTextCol}>
+                      <View style={styles.projectNameLine}>
+                        <Text
+                          style={[styles.projectItemName, { color: colors.text }]}
+                          numberOfLines={1}
+                        >
+                          {proj.name}
+                        </Text>
+                        {proj.archived ? (
+                          <View
+                            style={[
+                              styles.projectArchivedBadge,
+                              {
+                                backgroundColor: colors.chipBg,
+                                borderColor: colors.border,
+                                borderRadius: radius.sm,
+                                borderWidth,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.projectArchivedText,
+                                { color: colors.textMuted },
+                              ]}
+                            >
+                              已封存
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      {typeof proj.budgetLimit === 'number' && proj.budgetLimit > 0 ? (
+                        <Text
+                          style={[styles.projectBudgetLabel, { color: colors.textSecondary }]}
+                        >
+                          預算上限：{formatMoney(proj.budgetLimit, proj.currency || baseCurrency)}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+
+                  {isConfirmingDelete ? (
+                    <View style={styles.projectItemActions}>
+                      <Pressable
+                        onPress={() => setConfirmDeleteProjectId(null)}
+                        disabled={projectBusy}
+                        style={[
+                          styles.projectSmallBtn,
+                          {
+                            backgroundColor: colors.surface,
+                            borderColor: colors.border,
+                            borderRadius: radius.sm,
+                            borderWidth,
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.projectSmallBtnText, { color: colors.textSecondary }]}>
+                          取消
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => handleDeleteProject(proj)}
+                        disabled={projectBusy}
+                        style={[
+                          styles.projectSmallBtn,
+                          {
+                            backgroundColor: colors.expense,
+                            borderColor: colors.expense,
+                            borderRadius: radius.sm,
+                            borderWidth,
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.projectSmallBtnText, { color: colors.onPrimary }]}>
+                          刪除
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ) : (
+                    <View style={styles.projectItemActions}>
+                      <Pressable
+                        onPress={() => handleToggleProjectArchive(proj)}
+                        disabled={projectBusy}
+                        accessibilityRole="button"
+                        accessibilityLabel={proj.archived ? `解除封存 ${proj.name}` : `封存 ${proj.name}`}
+                        style={[
+                          styles.projectIconBtn,
+                          {
+                            backgroundColor: colors.surface,
+                            borderColor: colors.border,
+                            borderRadius: radius.sm,
+                            borderWidth,
+                          },
+                        ]}
+                      >
+                        {proj.archived ? (
+                          <ArchiveRestore size={15} color={colors.income} />
+                        ) : (
+                          <Archive size={15} color={colors.textSecondary} />
+                        )}
+                      </Pressable>
+                      <Pressable
+                        onPress={() => setConfirmDeleteProjectId(proj.id)}
+                        disabled={projectBusy}
+                        accessibilityRole="button"
+                        accessibilityLabel={`刪除專案 ${proj.name}`}
+                        style={[
+                          styles.projectIconBtn,
+                          {
+                            backgroundColor: colors.surface,
+                            borderColor: colors.border,
+                            borderRadius: radius.sm,
+                            borderWidth,
+                          },
+                        ]}
+                      >
+                        <Trash2 size={15} color={colors.danger} />
+                      </Pressable>
+                    </View>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        )}
+      </SettingsModalFrame>
+      <CloudSyncModal
+        visible={activeModal === 'cloudSync'}
+        onClose={() => setActiveModal(null)}
+        onFeedback={showFeedback}
+        onConfigChange={(cfg) => setHasCloudSync(Boolean(cfg?.token))}
       />
       <ImportDataModal
         visible={activeModal === 'import'}
@@ -1014,6 +1642,54 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     paddingHorizontal: 2,
   },
+  autoCommitToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  autoCommitTextCol: {
+    flex: 1,
+    gap: 3,
+  },
+  autoCommitTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  autoCommitDesc: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  autoCommitCapBlock: {
+    borderTopWidth: 1,
+    paddingTop: 10,
+    gap: 8,
+  },
+  autoCommitCapDimmed: {
+    opacity: 0.6,
+  },
+  autoCommitCapLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  autoCommitCapRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  autoCommitCapPill: {
+    flex: 1,
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+    paddingVertical: 8,
+  },
+  autoCommitCapText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    fontFamily: MONO_FONT,
+    fontVariant: ['tabular-nums'],
+  },
   groupInner: {
     overflow: 'hidden',
   },
@@ -1055,5 +1731,136 @@ const styles = StyleSheet.create({
     fontFamily: MONO_FONT,
     fontVariant: ['tabular-nums'],
     letterSpacing: 0.4,
+  },
+  projectFormCard: {
+    padding: 12,
+    gap: 10,
+  },
+  projectFormTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  projectInput: {
+    minHeight: 38,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    fontSize: 13.5,
+    fontWeight: '600',
+  },
+  projectColorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  projectColorDotOuter: {
+    width: 28,
+    height: 28,
+    borderRadius: 999,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  projectColorDotInner: {
+    width: 20,
+    height: 20,
+    borderRadius: 999,
+  },
+  projectBudgetAddRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  projectBudgetInput: {
+    flex: 1,
+    fontVariant: ['tabular-nums'],
+  },
+  projectAddBtn: {
+    minWidth: 74,
+    minHeight: 38,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+  },
+  projectAddBtnText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  projectEmptyText: {
+    fontSize: 13,
+    textAlign: 'center',
+    paddingVertical: 14,
+  },
+  projectList: {
+    gap: 8,
+  },
+  projectItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    padding: 12,
+  },
+  projectItemInfo: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minWidth: 0,
+  },
+  projectListDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 999,
+    flexShrink: 0,
+  },
+  projectItemTextCol: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+  projectNameLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  projectItemName: {
+    fontSize: 14,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  projectArchivedBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+  },
+  projectArchivedText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  projectBudgetLabel: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  projectItemActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  projectIconBtn: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  projectSmallBtn: {
+    minHeight: 30,
+    paddingHorizontal: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  projectSmallBtnText: {
+    fontSize: 11.5,
+    fontWeight: '800',
   },
 });

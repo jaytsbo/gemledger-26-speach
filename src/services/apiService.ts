@@ -740,11 +740,31 @@ class ApiServiceImpl {
 
   async exportTransactionsCSV(transactions?: Transaction[]): Promise<string> {
     const rows = transactions ?? (await this.getSheetData());
-    this._log('exportTransactionsCSV', 'Export', `Rows:${rows.length}`);
+    const hasExtendedFields = rows.some(
+      (tx) =>
+        (Array.isArray(tx.tags) && tx.tags.length > 0) ||
+        Boolean(tx.projectId) ||
+        Boolean(tx.splitGroupId) ||
+        Boolean(tx.reimbursementStatus) ||
+        Boolean(tx.invoiceNo) ||
+        Boolean(tx.recurringRuleId) ||
+        Boolean(tx.recurringDueDate),
+    );
+    this._log(
+      'exportTransactionsCSV',
+      'Export',
+      `Rows:${rows.length}, Extended:${hasExtendedFields}`,
+    );
 
-    const header = ['日期', '時間', '帳戶', '項目名稱', '分類', '幣別', '金額', '備註'].join(',');
-    const lines = rows.map((tx) =>
-      [
+    const baseHeaders = ['日期', '時間', '帳戶', '項目名稱', '分類', '幣別', '金額', '備註'];
+    const header = (
+      hasExtendedFields
+        ? [...baseHeaders, '標籤', '專案ID', '拆帳群組ID', '代墊狀態', '發票號碼', '週期規則ID', '週期應付日']
+        : baseHeaders
+    ).join(',');
+
+    const lines = rows.map((tx) => {
+      const baseFields = [
         escapeCsvField(tx.date),
         escapeCsvField(tx.time),
         escapeCsvField(tx.account),
@@ -753,8 +773,22 @@ class ApiServiceImpl {
         escapeCsvField((tx.currency || 'TWD').toUpperCase()),
         escapeCsvField(tx.amount),
         escapeCsvField(tx.note),
-      ].join(','),
-    );
+      ];
+      if (!hasExtendedFields) {
+        return baseFields.join(',');
+      }
+      const tagsStr = Array.isArray(tx.tags) && tx.tags.length > 0 ? tx.tags.join('|') : '';
+      return [
+        ...baseFields,
+        escapeCsvField(tagsStr),
+        escapeCsvField(tx.projectId ?? ''),
+        escapeCsvField(tx.splitGroupId ?? ''),
+        escapeCsvField(tx.reimbursementStatus ?? ''),
+        escapeCsvField(tx.invoiceNo ?? ''),
+        escapeCsvField(tx.recurringRuleId ?? ''),
+        escapeCsvField(tx.recurringDueDate ?? ''),
+      ].join(',');
+    });
     return `\uFEFF${[header, ...lines].join('\n')}`;
   }
 

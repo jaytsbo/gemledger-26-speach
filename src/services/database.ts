@@ -5,11 +5,20 @@ import {
   CurrencyCode,
   CustomSettings,
   ExchangeRates,
+  ProjectLedger,
+  RecurringFrequency,
+  RecurringMode,
+  RecurringPendingDraft,
+  RecurringRule,
   SUPPORTED_CURRENCIES,
   ThemePreset,
   Transaction,
   TransactionInput,
 } from '../types/ledger';
+import {
+  DEFAULT_AI_AUTO_COMMIT,
+  sanitizeAiAutoCommit,
+} from '../utils/aiAutoCommit';
 import {
   DEFAULT_CHIIKAWA_COMPANION,
   sanitizeChiikawaCompanion,
@@ -32,6 +41,7 @@ import {
   getLocalDateStr,
   getLocalTimeStr,
 } from '../utils/dateTime';
+import { normalizeTags } from '../utils/reimbursement';
 
 export const MOCK_STORAGE_KEYS = {
   SHEET_DATA: 'MOCK_SHEET_DATA',
@@ -81,6 +91,7 @@ export const DEFAULT_SETTINGS: CustomSettings = {
   themeMode: 'dark',
   themePreset: 'fintech',
   chiikawaCompanion: { ...DEFAULT_CHIIKAWA_COMPANION },
+  aiAutoCommit: { ...DEFAULT_AI_AUTO_COMMIT },
 };
 
 export function getDefaultSeedTransactions(): Transaction[] {
@@ -296,6 +307,161 @@ function normalizeThemePreset(raw: unknown, fallback: ThemePreset = 'fintech'): 
   return raw === 'fintech' || raw === 'cyberpunk' || raw === 'chiikawa' ? raw : fallback;
 }
 
+function sanitizeOptionalStr(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function sanitizeReimbursementStatus(raw: unknown): 'pending' | 'settled' | undefined {
+  return raw === 'pending' || raw === 'settled' ? raw : undefined;
+}
+
+function parseTagsJson(raw: unknown): string[] | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    const tags = normalizeTags(parsed);
+    return tags.length > 0 ? tags : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function sanitizeProjectLedgers(raw: unknown): ProjectLedger[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const result: ProjectLedger[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const obj = entry as Record<string, unknown>;
+    const id = sanitizeOptionalStr(obj.id);
+    const name = sanitizeOptionalStr(obj.name);
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    const color = sanitizeOptionalStr(obj.color) || '#6366F1';
+    const budgetLimit =
+      typeof obj.budgetLimit === 'number' && Number.isFinite(obj.budgetLimit) && obj.budgetLimit >= 0
+        ? obj.budgetLimit
+        : undefined;
+    const currency =
+      typeof obj.currency === 'string' && obj.currency.trim()
+        ? (normalizeCurrencyCode(obj.currency, 'TWD') as CurrencyCode)
+        : undefined;
+    const archived = typeof obj.archived === 'boolean' ? obj.archived : undefined;
+    result.push({
+      id,
+      name,
+      color,
+      ...(budgetLimit !== undefined ? { budgetLimit } : {}),
+      ...(currency ? { currency } : {}),
+      ...(archived !== undefined ? { archived } : {}),
+    });
+  }
+  return result;
+}
+
+function isValidRecurringFrequency(raw: unknown): raw is RecurringFrequency {
+  return raw === 'weekly' || raw === 'monthly' || raw === 'yearly';
+}
+
+function isValidRecurringMode(raw: unknown): raw is RecurringMode {
+  return raw === 'auto_post' || raw === 'draft';
+}
+
+function sanitizeRecurringRules(raw: unknown): RecurringRule[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const result: RecurringRule[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const obj = entry as Record<string, unknown>;
+    const id = sanitizeOptionalStr(obj.id);
+    const name = sanitizeOptionalStr(obj.name);
+    const account = sanitizeOptionalStr(obj.account);
+    const category = sanitizeOptionalStr(obj.category);
+    const nextDueDate = sanitizeOptionalStr(obj.nextDueDate);
+    const amount = Number(obj.amount);
+    if (
+      !id ||
+      !name ||
+      !account ||
+      !category ||
+      !nextDueDate ||
+      !Number.isFinite(amount) ||
+      !isValidRecurringFrequency(obj.frequency) ||
+      !isValidRecurringMode(obj.mode) ||
+      seen.has(id)
+    ) {
+      continue;
+    }
+    seen.add(id);
+    const dayOfCycleRaw = Number(obj.dayOfCycle);
+    const dayOfCycle = Number.isFinite(dayOfCycleRaw)
+      ? Math.max(1, Math.min(31, Math.trunc(dayOfCycleRaw)))
+      : 1;
+    const completedRaw = Number(obj.completedInstallments);
+    const completedInstallments =
+      Number.isFinite(completedRaw) && completedRaw >= 0 ? Math.trunc(completedRaw) : 0;
+    const totalRaw = Number(obj.totalInstallments);
+    const totalInstallments =
+      obj.totalInstallments !== undefined &&
+      obj.totalInstallments !== null &&
+      Number.isFinite(totalRaw) &&
+      totalRaw > 0
+        ? Math.trunc(totalRaw)
+        : undefined;
+    const tags = normalizeTags(obj.tags);
+    const projectId = sanitizeOptionalStr(obj.projectId);
+    const note = typeof obj.note === 'string' ? obj.note : undefined;
+    result.push({
+      id,
+      name,
+      amount: Object.is(amount, -0) ? 0 : amount,
+      currency: normalizeCurrencyCode(obj.currency, 'TWD') as CurrencyCode,
+      account,
+      category,
+      frequency: obj.frequency,
+      dayOfCycle,
+      mode: obj.mode,
+      ...(totalInstallments !== undefined ? { totalInstallments } : {}),
+      completedInstallments,
+      nextDueDate,
+      paused: Boolean(obj.paused),
+      ...(note !== undefined ? { note } : {}),
+      ...(tags.length > 0 ? { tags } : {}),
+      ...(projectId ? { projectId } : {}),
+    });
+  }
+  return result;
+}
+
+function sanitizePendingRecurringDrafts(raw: unknown): RecurringPendingDraft[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const result: RecurringPendingDraft[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const obj = entry as Record<string, unknown>;
+    const id = sanitizeOptionalStr(obj.id);
+    const ruleId = sanitizeOptionalStr(obj.ruleId);
+    const dueDate = sanitizeOptionalStr(obj.dueDate);
+    if (!id || !ruleId || !dueDate || seen.has(id)) continue;
+    if (!obj.input || typeof obj.input !== 'object' || Array.isArray(obj.input)) continue;
+    seen.add(id);
+    const cleanInput = normalizeInput(obj.input as TransactionInput);
+    const createdAt = sanitizeOptionalStr(obj.createdAt) || new Date().toISOString();
+    result.push({
+      id,
+      ruleId,
+      dueDate,
+      input: cleanInput,
+      createdAt,
+    });
+  }
+  return result;
+}
+
 function normalizeLoadedSettings(parsed: Partial<CustomSettings> | null | undefined): CustomSettings | null {
   if (!parsed || !Array.isArray(parsed.accounts) || !Array.isArray(parsed.categories)) {
     return null;
@@ -310,6 +476,10 @@ function normalizeLoadedSettings(parsed: Partial<CustomSettings> | null | undefi
   const budgetConfig = sanitizeBudgetConfig(parsed.budgetConfig, baseCurrency);
   const themePreset = normalizeThemePreset(parsed.themePreset, 'fintech');
   const chiikawaCompanion = sanitizeChiikawaCompanion(parsed.chiikawaCompanion);
+  const aiAutoCommit = sanitizeAiAutoCommit(parsed.aiAutoCommit);
+  const projects = sanitizeProjectLedgers(parsed.projects);
+  const recurringRules = sanitizeRecurringRules(parsed.recurringRules);
+  const pendingRecurringDrafts = sanitizePendingRecurringDrafts(parsed.pendingRecurringDrafts);
 
   const normalized: CustomSettings = {
     ...DEFAULT_SETTINGS,
@@ -320,11 +490,27 @@ function normalizeLoadedSettings(parsed: Partial<CustomSettings> | null | undefi
     baseCurrency,
     themePreset,
     chiikawaCompanion,
+    aiAutoCommit,
   };
   if (budgetConfig) {
     normalized.budgetConfig = budgetConfig;
   } else {
     delete normalized.budgetConfig;
+  }
+  if (projects !== undefined) {
+    normalized.projects = projects;
+  } else {
+    delete normalized.projects;
+  }
+  if (recurringRules !== undefined) {
+    normalized.recurringRules = recurringRules;
+  } else {
+    delete normalized.recurringRules;
+  }
+  if (pendingRecurringDrafts !== undefined) {
+    normalized.pendingRecurringDrafts = pendingRecurringDrafts;
+  } else {
+    delete normalized.pendingRecurringDrafts;
   }
   return normalized;
 }
@@ -332,7 +518,15 @@ function normalizeLoadedSettings(parsed: Partial<CustomSettings> | null | undefi
 function sanitizeLoadedTransaction(raw: Transaction): Transaction {
   const rawAmt = Number(raw?.amount);
   const safeAmt = Number.isFinite(rawAmt) ? (Object.is(rawAmt, -0) ? 0 : rawAmt) : 0;
-  return {
+  const tags = normalizeTags(raw?.tags);
+  const projectId = sanitizeOptionalStr(raw?.projectId);
+  const splitGroupId = sanitizeOptionalStr(raw?.splitGroupId);
+  const reimbursementStatus = sanitizeReimbursementStatus(raw?.reimbursementStatus);
+  const invoiceNo = sanitizeOptionalStr(raw?.invoiceNo);
+  const recurringRuleId = sanitizeOptionalStr(raw?.recurringRuleId);
+  const recurringDueDate = sanitizeOptionalStr(raw?.recurringDueDate);
+
+  const cleaned: Transaction = {
     ...raw,
     date: typeof raw?.date === 'string' ? raw.date.trim() : getLocalDateStr(),
     time: typeof raw?.time === 'string' ? raw.time.trim() : '00:00',
@@ -343,6 +537,21 @@ function sanitizeLoadedTransaction(raw: Transaction): Transaction {
     amount: safeAmt,
     note: typeof raw?.note === 'string' ? raw.note : '',
   };
+  if (tags.length > 0) cleaned.tags = tags;
+  else delete cleaned.tags;
+  if (projectId) cleaned.projectId = projectId;
+  else delete cleaned.projectId;
+  if (splitGroupId) cleaned.splitGroupId = splitGroupId;
+  else delete cleaned.splitGroupId;
+  if (reimbursementStatus) cleaned.reimbursementStatus = reimbursementStatus;
+  else delete cleaned.reimbursementStatus;
+  if (invoiceNo) cleaned.invoiceNo = invoiceNo;
+  else delete cleaned.invoiceNo;
+  if (recurringRuleId) cleaned.recurringRuleId = recurringRuleId;
+  else delete cleaned.recurringRuleId;
+  if (recurringDueDate) cleaned.recurringDueDate = recurringDueDate;
+  else delete cleaned.recurringDueDate;
+  return cleaned;
 }
 
 function sortTransactionsDesc(list: Transaction[]): Transaction[] {
@@ -383,6 +592,10 @@ function sanitizeAiDraft(raw: unknown): AIParsedDraft | null {
   ) {
     return null;
   }
+  const cleanTags = normalizeTags(obj.tags);
+  const projectId = sanitizeOptionalStr(obj.projectId);
+  const splitGroupId = sanitizeOptionalStr(obj.splitGroupId);
+  const reimbursementStatus = sanitizeReimbursementStatus(obj.reimbursementStatus);
   return {
     name: obj.name,
     amount: Object.is(obj.amount, -0) ? 0 : obj.amount,
@@ -392,6 +605,10 @@ function sanitizeAiDraft(raw: unknown): AIParsedDraft | null {
     date: obj.date,
     time: obj.time,
     note: typeof obj.note === 'string' ? obj.note : '',
+    ...(cleanTags.length > 0 ? { tags: cleanTags } : {}),
+    ...(projectId ? { projectId } : {}),
+    ...(splitGroupId ? { splitGroupId } : {}),
+    ...(reimbursementStatus ? { reimbursementStatus } : {}),
   };
 }
 
@@ -614,6 +831,23 @@ async function getSqliteDb(): Promise<SQLiteDatabase> {
             updated_at TEXT NOT NULL
           );
         `);
+        const tableCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(transactions)');
+        const existingCols = new Set(tableCols.map((c) => c.name));
+        const txMigrations: Array<{ col: string; type: string }> = [
+          { col: 'tags_json', type: 'TEXT' },
+          { col: 'project_id', type: 'TEXT' },
+          { col: 'split_group_id', type: 'TEXT' },
+          { col: 'reimbursement_status', type: 'TEXT' },
+          { col: 'invoice_no', type: 'TEXT' },
+          { col: 'recurring_rule_id', type: 'TEXT' },
+          { col: 'recurring_due_date', type: 'TEXT' },
+        ];
+        for (const migration of txMigrations) {
+          if (!existingCols.has(migration.col)) {
+            await db.execAsync(`ALTER TABLE transactions ADD COLUMN ${migration.col} ${migration.type};`);
+            console.log(`[Database/getSqliteDb] Migrated - Added column transactions.${migration.col}`);
+          }
+        }
         await ensureSqliteSeeded(db);
         console.log('[Database/getSqliteDb] Initialized - SQLite tables ready');
         return db;
@@ -682,6 +916,13 @@ interface SqliteTxRow {
   currency: string;
   amount: number;
   note: string | null;
+  tags_json?: string | null;
+  project_id?: string | null;
+  split_group_id?: string | null;
+  reimbursement_status?: string | null;
+  invoice_no?: string | null;
+  recurring_rule_id?: string | null;
+  recurring_due_date?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -689,6 +930,14 @@ interface SqliteTxRow {
 function mapSqliteRowToTx(row: SqliteTxRow): Transaction {
   const rawAmt = Number(row.amount);
   const safeAmt = Number.isFinite(rawAmt) ? (Object.is(rawAmt, -0) ? 0 : rawAmt) : 0;
+  const tags = parseTagsJson(row.tags_json);
+  const projectId = sanitizeOptionalStr(row.project_id);
+  const splitGroupId = sanitizeOptionalStr(row.split_group_id);
+  const reimbursementStatus = sanitizeReimbursementStatus(row.reimbursement_status);
+  const invoiceNo = sanitizeOptionalStr(row.invoice_no);
+  const recurringRuleId = sanitizeOptionalStr(row.recurring_rule_id);
+  const recurringDueDate = sanitizeOptionalStr(row.recurring_due_date);
+
   return {
     id: row.id,
     rowNumber: row.row_number ?? row.id + 1,
@@ -700,6 +949,13 @@ function mapSqliteRowToTx(row: SqliteTxRow): Transaction {
     currency: normalizeCurrencyCode(row.currency, 'TWD'),
     amount: safeAmt,
     note: row.note || '',
+    ...(tags ? { tags } : {}),
+    ...(projectId ? { projectId } : {}),
+    ...(splitGroupId ? { splitGroupId } : {}),
+    ...(reimbursementStatus ? { reimbursementStatus } : {}),
+    ...(invoiceNo ? { invoiceNo } : {}),
+    ...(recurringRuleId ? { recurringRuleId } : {}),
+    ...(recurringDueDate ? { recurringDueDate } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -709,7 +965,25 @@ function mapSqliteRowToTx(row: SqliteTxRow): Transaction {
 // Unified Cross-Platform Database API
 // =========================================================================
 
-function normalizeInput(item: TransactionInput): Required<TransactionInput> {
+type NormalizedTransactionInput = {
+  date: string;
+  time: string;
+  account: string;
+  name: string;
+  category: string;
+  currency: string;
+  amount: number;
+  note: string;
+  tags?: string[];
+  projectId?: string;
+  splitGroupId?: string;
+  reimbursementStatus?: 'pending' | 'settled';
+  invoiceNo?: string;
+  recurringRuleId?: string;
+  recurringDueDate?: string;
+};
+
+function normalizeInput(item: TransactionInput): NormalizedTransactionInput {
   const defaultDate = getLocalDateStr();
   const defaultTime = getLocalTimeStr();
 
@@ -723,6 +997,14 @@ function normalizeInput(item: TransactionInput): Required<TransactionInput> {
   const rawAmount = Number(item.amount);
   const safeAmount = Number.isFinite(rawAmount) ? (Object.is(rawAmount, -0) ? 0 : rawAmount) : 0;
 
+  const tags = normalizeTags(item.tags);
+  const projectId = sanitizeOptionalStr(item.projectId);
+  const splitGroupId = sanitizeOptionalStr(item.splitGroupId);
+  const reimbursementStatus = sanitizeReimbursementStatus(item.reimbursementStatus);
+  const invoiceNo = sanitizeOptionalStr(item.invoiceNo);
+  const recurringRuleId = sanitizeOptionalStr(item.recurringRuleId);
+  const recurringDueDate = sanitizeOptionalStr(item.recurringDueDate);
+
   return {
     date: cleanDate || defaultDate,
     time: cleanTime || defaultTime,
@@ -732,6 +1014,13 @@ function normalizeInput(item: TransactionInput): Required<TransactionInput> {
     currency: normalizeCurrencyCode(item.currency, 'TWD'),
     amount: safeAmount,
     note: cleanNote,
+    ...(tags.length > 0 ? { tags } : {}),
+    ...(projectId ? { projectId } : {}),
+    ...(splitGroupId ? { splitGroupId } : {}),
+    ...(reimbursementStatus ? { reimbursementStatus } : {}),
+    ...(invoiceNo ? { invoiceNo } : {}),
+    ...(recurringRuleId ? { recurringRuleId } : {}),
+    ...(recurringDueDate ? { recurringDueDate } : {}),
   };
 }
 
@@ -791,8 +1080,8 @@ export const Database = {
 
     const db = await getSqliteDb();
     const res = await db.runAsync(
-      `INSERT INTO transactions (date, time, account, name, category, currency, amount, note)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO transactions (date, time, account, name, category, currency, amount, note, tags_json, project_id, split_group_id, reimbursement_status, invoice_no, recurring_rule_id, recurring_due_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         clean.date,
         clean.time,
@@ -802,6 +1091,13 @@ export const Database = {
         clean.currency,
         clean.amount,
         clean.note,
+        clean.tags ? JSON.stringify(clean.tags) : null,
+        clean.projectId ?? null,
+        clean.splitGroupId ?? null,
+        clean.reimbursementStatus ?? null,
+        clean.invoiceNo ?? null,
+        clean.recurringRuleId ?? null,
+        clean.recurringDueDate ?? null,
       ],
     );
     const id = res.lastInsertRowId;
@@ -837,8 +1133,8 @@ export const Database = {
       for (const raw of items) {
         const clean = normalizeInput(raw);
         await db.runAsync(
-          `INSERT INTO transactions (date, time, account, name, category, currency, amount, note)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO transactions (date, time, account, name, category, currency, amount, note, tags_json, project_id, split_group_id, reimbursement_status, invoice_no, recurring_rule_id, recurring_due_date)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             clean.date,
             clean.time,
@@ -848,6 +1144,13 @@ export const Database = {
             clean.currency,
             clean.amount,
             clean.note,
+            clean.tags ? JSON.stringify(clean.tags) : null,
+            clean.projectId ?? null,
+            clean.splitGroupId ?? null,
+            clean.reimbursementStatus ?? null,
+            clean.invoiceNo ?? null,
+            clean.recurringRuleId ?? null,
+            clean.recurringDueDate ?? null,
           ],
         );
       }
@@ -865,11 +1168,15 @@ export const Database = {
       const data = LocalStorageBackend.getTransactions();
       const idx = findTxIndexByIdOrRow(data, idOrRow);
       if (idx === -1) throw new Error('找不到該筆交易紀錄');
-      data[idx] = {
-        ...data[idx],
+      const prev = data[idx];
+      const nextTx: Transaction = {
+        id: prev.id,
+        ...(prev.rowNumber !== undefined ? { rowNumber: prev.rowNumber } : {}),
+        ...(prev.createdAt !== undefined ? { createdAt: prev.createdAt } : {}),
         ...clean,
         updatedAt: new Date().toISOString(),
       };
+      data[idx] = nextTx;
       LocalStorageBackend.saveTransactions(data);
       console.log(
         `[Database/updateTransaction] Local - Target:${idOrRow}, MatchedId:${data[idx].id}`,
@@ -885,7 +1192,9 @@ export const Database = {
     const db = await getSqliteDb();
     const res = await db.runAsync(
       `UPDATE transactions
-       SET date = ?, time = ?, account = ?, name = ?, category = ?, currency = ?, amount = ?, note = ?, updated_at = CURRENT_TIMESTAMP
+       SET date = ?, time = ?, account = ?, name = ?, category = ?, currency = ?, amount = ?, note = ?,
+           tags_json = ?, project_id = ?, split_group_id = ?, reimbursement_status = ?, invoice_no = ?, recurring_rule_id = ?, recurring_due_date = ?,
+           updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
       [
         clean.date,
@@ -896,6 +1205,13 @@ export const Database = {
         clean.currency,
         clean.amount,
         clean.note,
+        clean.tags ? JSON.stringify(clean.tags) : null,
+        clean.projectId ?? null,
+        clean.splitGroupId ?? null,
+        clean.reimbursementStatus ?? null,
+        clean.invoiceNo ?? null,
+        clean.recurringRuleId ?? null,
+        clean.recurringDueDate ?? null,
         numericId,
       ],
     );
@@ -985,6 +1301,19 @@ export const Database = {
     const rawCompanion =
       'chiikawaCompanion' in settings ? settings.chiikawaCompanion : current.chiikawaCompanion;
     const nextChiikawaCompanion = sanitizeChiikawaCompanion(rawCompanion);
+    const rawAutoCommit =
+      'aiAutoCommit' in settings ? settings.aiAutoCommit : current.aiAutoCommit;
+    const nextAiAutoCommit = sanitizeAiAutoCommit(rawAutoCommit);
+    const rawProjects = 'projects' in settings ? settings.projects : current.projects;
+    const nextProjects = sanitizeProjectLedgers(rawProjects);
+    const rawRecurringRules =
+      'recurringRules' in settings ? settings.recurringRules : current.recurringRules;
+    const nextRecurringRules = sanitizeRecurringRules(rawRecurringRules);
+    const rawPendingDrafts =
+      'pendingRecurringDrafts' in settings
+        ? settings.pendingRecurringDrafts
+        : current.pendingRecurringDrafts;
+    const nextPendingDrafts = sanitizePendingRecurringDrafts(rawPendingDrafts);
 
     const merged: CustomSettings = {
       ...current,
@@ -995,11 +1324,27 @@ export const Database = {
       baseCurrency: nextBaseCurrency,
       themePreset: nextThemePreset,
       chiikawaCompanion: nextChiikawaCompanion,
+      aiAutoCommit: nextAiAutoCommit,
     };
     if (nextBudgetConfig) {
       merged.budgetConfig = nextBudgetConfig;
     } else {
       delete merged.budgetConfig;
+    }
+    if (nextProjects !== undefined) {
+      merged.projects = nextProjects;
+    } else {
+      delete merged.projects;
+    }
+    if (nextRecurringRules !== undefined) {
+      merged.recurringRules = nextRecurringRules;
+    } else {
+      delete merged.recurringRules;
+    }
+    if (nextPendingDrafts !== undefined) {
+      merged.pendingRecurringDrafts = nextPendingDrafts;
+    } else {
+      delete merged.pendingRecurringDrafts;
     }
 
     if (!isNativeMobileRuntime()) {
@@ -1493,8 +1838,8 @@ export const Database = {
       }
       for (const clean of normalized) {
         await db.runAsync(
-          `INSERT INTO transactions (date, time, account, name, category, currency, amount, note)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO transactions (date, time, account, name, category, currency, amount, note, tags_json, project_id, split_group_id, reimbursement_status, invoice_no, recurring_rule_id, recurring_due_date)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             clean.date,
             clean.time,
@@ -1504,6 +1849,13 @@ export const Database = {
             clean.currency,
             clean.amount,
             clean.note,
+            clean.tags ? JSON.stringify(clean.tags) : null,
+            clean.projectId ?? null,
+            clean.splitGroupId ?? null,
+            clean.reimbursementStatus ?? null,
+            clean.invoiceNo ?? null,
+            clean.recurringRuleId ?? null,
+            clean.recurringDueDate ?? null,
           ],
         );
       }

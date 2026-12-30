@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { Trash2 } from 'lucide-react-native';
+import { CheckCircle2, Trash2 } from 'lucide-react-native';
 import { LedgerIcon } from '@/components/LedgerIcon';
 import { HudReticle, MONO_FONT } from '@/components/ui/HudReticle';
 import { SpringPressable } from '@/components/ui/SpringPressable';
@@ -22,8 +22,9 @@ import {
 } from '@/theme/colors';
 import { useAppTheme } from '@/theme/ThemeContext';
 import { CurrencyCode, ExchangeRates, Transaction } from '@/types/ledger';
-import { EXCLUDED_FLOW_CATEGORIES } from '@/utils/analytics';
+import { isExcludedFlowTransaction } from '@/utils/analytics';
 import { convertCurrency, formatMoney } from '@/utils/currency';
+import { normalizeTags } from '@/utils/reimbursement';
 
 interface TransactionCardProps {
   transaction: Transaction;
@@ -55,14 +56,29 @@ function TransactionCardImpl({
     radius,
   } = useAppTheme();
   const deleteTransaction = useLedgerStore((s) => s.deleteTransaction);
+  const settleReimbursement = useLedgerStore((s) => s.settleReimbursement);
+  const projects = useLedgerStore((s) => s.settings.projects);
 
   const [confirmVisible, setConfirmVisible] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const isDeletingRef = useRef(false);
 
+  const [isSettling, setIsSettling] = useState(false);
+  const isSettlingRef = useRef(false);
+
   const catMeta = getCategoryMeta(transaction.category, preset);
   const accMeta = getAccountMeta(transaction.account);
+
+  const txTags = normalizeTags(transaction.tags);
+  const visibleTags = txTags.slice(0, 2);
+  const extraTagCount = Math.max(0, txTags.length - visibleTags.length);
+  const matchedProject = transaction.projectId
+    ? projects?.find((p) => p.id === transaction.projectId)
+    : undefined;
+  const hasSplitGroup = Boolean(transaction.splitGroupId);
+  const isReimbPending = transaction.reimbursementStatus === 'pending';
+  const isReimbSettled = transaction.reimbursementStatus === 'settled';
 
   const txCurrency = (transaction.currency || 'TWD').toUpperCase();
   const targetCurrency = (baseCurrency || 'TWD').toUpperCase();
@@ -76,9 +92,7 @@ function TransactionCardImpl({
   );
 
   const isPositive = transaction.amount > 0;
-  const isNeutralCategory = EXCLUDED_FLOW_CATEGORIES.has(
-    (transaction.category || '').trim(),
-  );
+  const isNeutralCategory = isExcludedFlowTransaction(transaction);
 
   const amountColor = isNeutralCategory
     ? colors.textSecondary
@@ -122,6 +136,34 @@ function TransactionCardImpl({
     }
     setDeleteError(null);
     setConfirmVisible(true);
+  };
+
+  const handleSettleReimbursement = async (e?: { stopPropagation?: () => void }) => {
+    e?.stopPropagation?.();
+    if (isSettlingRef.current || isSettling) return;
+    const targetId = resolveTransactionTargetId();
+    if (targetId === undefined || targetId === null) return;
+
+    isSettlingRef.current = true;
+    setIsSettling(true);
+    console.log(
+      `[TransactionCard/settle] Request - Target:${targetId}, Name:${transaction.name}`,
+    );
+    try {
+      await settleReimbursement(targetId);
+      if (Platform.OS !== 'web') {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }
+      console.log(`[TransactionCard/settle] Done - Target:${targetId}`);
+    } catch (err) {
+      console.warn(
+        '[TransactionCard/settle] Error -',
+        err instanceof Error ? err.message : 'unknown',
+      );
+    } finally {
+      isSettlingRef.current = false;
+      setIsSettling(false);
+    }
   };
 
   const handleConfirmDelete = async () => {
@@ -242,38 +284,194 @@ function TransactionCardImpl({
             {transaction.name || transaction.category}
           </Text>
 
-          <View
-            style={[
-              styles.accountPill,
-              {
-                backgroundColor: accMeta.bgColor,
-                borderColor: isFintech
-                  ? withAlphaBorder(accMeta.color, '33')
-                  : withAlphaBorder(accMeta.color, '4D'),
-                borderRadius: isChiikawa ? 999 : radius.sm,
-              },
-            ]}
-          >
+          <View style={styles.badgeWrapRow}>
             <View
               style={[
-                styles.accountDot,
+                styles.accountPill,
                 {
-                  backgroundColor: accMeta.color,
-                  borderRadius: isCyberpunk ? 1 : 3,
+                  backgroundColor: accMeta.bgColor,
+                  borderColor: isFintech
+                    ? withAlphaBorder(accMeta.color, '33')
+                    : withAlphaBorder(accMeta.color, '4D'),
+                  borderRadius: isChiikawa ? 999 : radius.sm,
                 },
               ]}
-            />
-            <Text
-              style={[
-                styles.accountText,
-                !isCyberpunk && styles.sansFont,
-                { color: accMeta.color },
-              ]}
-              numberOfLines={1}
             >
-              {transaction.account}
-            </Text>
+              <View
+                style={[
+                  styles.accountDot,
+                  {
+                    backgroundColor: accMeta.color,
+                    borderRadius: isCyberpunk ? 1 : 3,
+                  },
+                ]}
+              />
+              <Text
+                style={[
+                  styles.accountText,
+                  !isCyberpunk && styles.sansFont,
+                  { color: accMeta.color },
+                ]}
+                numberOfLines={1}
+              >
+                {transaction.account}
+              </Text>
+            </View>
+
+            {matchedProject ? (
+              <View
+                style={[
+                  styles.metaBadge,
+                  {
+                    backgroundColor: withAlphaBorder(matchedProject.color || colors.primary, '1F'),
+                    borderColor: withAlphaBorder(matchedProject.color || colors.primary, '55'),
+                    borderRadius: isChiikawa ? 999 : radius.sm,
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.accountDot,
+                    {
+                      backgroundColor: matchedProject.color || colors.primary,
+                      borderRadius: 999,
+                    },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.metaBadgeText,
+                    !isCyberpunk && styles.sansFont,
+                    { color: matchedProject.color || colors.primary },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {matchedProject.name}
+                </Text>
+              </View>
+            ) : null}
+
+            {hasSplitGroup ? (
+              <View
+                style={[
+                  styles.metaBadge,
+                  {
+                    backgroundColor: colors.chipBg,
+                    borderColor: colors.border,
+                    borderRadius: isChiikawa ? 999 : radius.sm,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.metaBadgeText,
+                    !isCyberpunk && styles.sansFont,
+                    { color: colors.textSecondary },
+                  ]}
+                >
+                  拆帳
+                </Text>
+              </View>
+            ) : null}
+
+            {isReimbPending ? (
+              <View
+                style={[
+                  styles.metaBadge,
+                  {
+                    backgroundColor: colors.warningBg,
+                    borderColor: withAlphaBorder(colors.warning, '66'),
+                    borderRadius: isChiikawa ? 999 : radius.sm,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.metaBadgeText,
+                    !isCyberpunk && styles.sansFont,
+                    { color: colors.warning },
+                  ]}
+                >
+                  待收回
+                </Text>
+              </View>
+            ) : null}
+
+            {isReimbSettled ? (
+              <View
+                style={[
+                  styles.metaBadge,
+                  {
+                    backgroundColor: colors.incomeBg,
+                    borderColor: withAlphaBorder(colors.income, '55'),
+                    borderRadius: isChiikawa ? 999 : radius.sm,
+                  },
+                ]}
+              >
+                <CheckCircle2 size={9} color={colors.income} strokeWidth={2.5} />
+                <Text
+                  style={[
+                    styles.metaBadgeText,
+                    !isCyberpunk && styles.sansFont,
+                    { color: colors.income },
+                  ]}
+                >
+                  已沖銷
+                </Text>
+              </View>
+            ) : null}
           </View>
+
+          {visibleTags.length > 0 ? (
+            <View style={styles.tagPillsRow}>
+              {visibleTags.map((tag) => (
+                <View
+                  key={tag}
+                  style={[
+                    styles.tagPill,
+                    {
+                      backgroundColor: colors.primaryBg,
+                      borderColor: isFintech ? 'transparent' : colors.primaryGlow,
+                      borderRadius: isChiikawa ? 999 : 4,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tagPillText,
+                      !isCyberpunk && styles.sansFont,
+                      { color: colors.primary },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    #{tag}
+                  </Text>
+                </View>
+              ))}
+              {extraTagCount > 0 ? (
+                <View
+                  style={[
+                    styles.tagPill,
+                    {
+                      backgroundColor: colors.chipBg,
+                      borderColor: colors.border,
+                      borderRadius: isChiikawa ? 999 : 4,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tagPillText,
+                      !isCyberpunk && styles.sansFont,
+                      { color: colors.textMuted },
+                    ]}
+                  >
+                    +{extraTagCount}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
 
           <Text
             style={[
@@ -293,6 +491,39 @@ function TransactionCardImpl({
               {transaction.note}
             </Text>
           )}
+
+          {isReimbPending ? (
+            <Pressable
+              onPress={handleSettleReimbursement}
+              disabled={isSettling}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={`標記收回 ${transaction.name}`}
+              style={({ pressed }) => [
+                styles.settleBtn,
+                {
+                  backgroundColor: colors.warningBg,
+                  borderColor: colors.warning,
+                  borderRadius: isChiikawa ? 999 : radius.sm,
+                },
+                (pressed || isSettling) && { opacity: 0.7 },
+              ]}
+            >
+              {isSettling ? (
+                <ActivityIndicator size="small" color={colors.warning} />
+              ) : (
+                <Text
+                  style={[
+                    styles.settleBtnText,
+                    !isCyberpunk && styles.sansFont,
+                    { color: colors.warning },
+                  ]}
+                >
+                  標記收回
+                </Text>
+              )}
+            </Pressable>
+          ) : null}
         </View>
 
         {/* Right: Amounts + Delete Action */}
@@ -501,6 +732,11 @@ function areTransactionCardPropsEqual(
     a.currency === b.currency &&
     a.amount === b.amount &&
     a.note === b.note &&
+    a.projectId === b.projectId &&
+    a.splitGroupId === b.splitGroupId &&
+    a.reimbursementStatus === b.reimbursementStatus &&
+    (a.tags === b.tags ||
+      (a.tags?.join('\u0000') ?? '') === (b.tags?.join('\u0000') ?? '')) &&
     a.updatedAt === b.updatedAt
   );
 }
@@ -566,6 +802,59 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     flexShrink: 1,
+  },
+  badgeWrapRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 5,
+  },
+  metaBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderWidth: 1,
+    maxWidth: '100%',
+  },
+  metaBadgeText: {
+    fontFamily: MONO_FONT,
+    fontSize: 10,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  tagPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 4,
+  },
+  tagPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderWidth: 1,
+    maxWidth: 120,
+  },
+  tagPillText: {
+    fontFamily: MONO_FONT,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  settleBtn: {
+    alignSelf: 'flex-start',
+    minHeight: 28,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+  },
+  settleBtnText: {
+    fontFamily: MONO_FONT,
+    fontSize: 11,
+    fontWeight: '800',
   },
   metaText: {
     fontFamily: MONO_FONT,

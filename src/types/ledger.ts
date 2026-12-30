@@ -36,6 +36,13 @@ export interface Transaction {
   currency: CurrencyCode | string;
   amount: number; // Positive for inflows, negative for outflows
   note: string;
+  tags?: string[];
+  projectId?: string;
+  splitGroupId?: string;
+  reimbursementStatus?: 'pending' | 'settled';
+  invoiceNo?: string;
+  recurringRuleId?: string;
+  recurringDueDate?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -49,6 +56,53 @@ export interface TransactionInput {
   currency: CurrencyCode | string;
   amount: number;
   note?: string;
+  tags?: string[];
+  projectId?: string;
+  splitGroupId?: string;
+  reimbursementStatus?: 'pending' | 'settled';
+  invoiceNo?: string;
+  recurringRuleId?: string;
+  recurringDueDate?: string;
+}
+
+export type RecurringFrequency = 'weekly' | 'monthly' | 'yearly';
+
+export type RecurringMode = 'auto_post' | 'draft';
+
+export interface RecurringRule {
+  id: string;
+  name: string;
+  amount: number;
+  currency: CurrencyCode;
+  account: string;
+  category: string;
+  frequency: RecurringFrequency;
+  dayOfCycle: number;
+  mode: RecurringMode;
+  totalInstallments?: number;
+  completedInstallments: number;
+  nextDueDate: string;
+  paused: boolean;
+  note?: string;
+  tags?: string[];
+  projectId?: string;
+}
+
+export interface RecurringPendingDraft {
+  id: string;
+  ruleId: string;
+  dueDate: string;
+  input: TransactionInput;
+  createdAt: string;
+}
+
+export interface ProjectLedger {
+  id: string;
+  name: string;
+  color: string;
+  budgetLimit?: number;
+  currency?: CurrencyCode;
+  archived?: boolean;
 }
 
 export type BudgetStatus = 'safe' | 'warning' | 'over';
@@ -100,6 +154,11 @@ export interface BudgetAlertPayload {
   triggerTxName?: string;
 }
 
+export interface AiAutoCommitConfig {
+  enabled: boolean;
+  maxAmountBase: number;
+}
+
 export interface CustomSettings {
   accounts: string[];
   categories: string[];
@@ -111,6 +170,10 @@ export interface CustomSettings {
   themePreset?: ThemePreset;
   chiikawaCompanion?: ChiikawaCompanionState;
   budgetConfig?: BudgetConfig;
+  aiAutoCommit?: AiAutoCommitConfig;
+  projects?: ProjectLedger[];
+  recurringRules?: RecurringRule[];
+  pendingRecurringDrafts?: RecurringPendingDraft[];
 }
 
 export interface ExchangeRates {
@@ -128,6 +191,10 @@ export interface AIParsedDraft {
   date: string;
   time: string;
   note: string;
+  tags?: string[];
+  projectId?: string;
+  splitGroupId?: string;
+  reimbursementStatus?: 'pending' | 'settled';
 }
 
 export type GeminiFailureCode =
@@ -208,6 +275,9 @@ export interface FilterState {
   currency: string; // 'ALL' or CurrencyCode
   searchQuery: string;
   flow?: FlowFilter;
+  tag?: string;
+  projectId?: string;
+  reimbursementOnly?: boolean;
 }
 
 export interface ApiActionResult {

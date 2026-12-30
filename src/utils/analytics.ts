@@ -11,7 +11,15 @@ import {
 import { convertCurrency } from './currency';
 import { compareIdsDesc } from './dateTime';
 
-export const EXCLUDED_FLOW_CATEGORIES = new Set(['初始資產', '內部轉帳', '代墊款']);
+export const EXCLUDED_FLOW_CATEGORIES = new Set(['初始資產', '內部轉帳', '代墊款', '代墊回收']);
+
+export function isExcludedFlowTransaction(
+  tx: Pick<Transaction, 'category' | 'reimbursementStatus'>,
+): boolean {
+  const cat = (tx.category || '').trim();
+  if (EXCLUDED_FLOW_CATEGORIES.has(cat)) return true;
+  return tx.reimbursementStatus === 'pending' || tx.reimbursementStatus === 'settled';
+}
 
 export type FlowType = 'expense' | 'income';
 export type BreakdownDimension = 'category' | 'account';
@@ -100,10 +108,9 @@ export function computeKPIStats(
   let realExpense = 0;
 
   for (const tx of transactions) {
-    const cat = (tx.category || '').trim();
     const converted = convertCurrency(tx.amount, tx.currency, baseCurrency, exchangeRates);
 
-    if (EXCLUDED_FLOW_CATEGORIES.has(cat)) {
+    if (isExcludedFlowTransaction(tx)) {
       continue;
     }
 
@@ -143,7 +150,7 @@ export function computeFlowBreakdown(
 
   for (const tx of transactions) {
     const rawCat = (tx.category || '').trim();
-    if (EXCLUDED_FLOW_CATEGORIES.has(rawCat)) {
+    if (isExcludedFlowTransaction(tx)) {
       continue;
     }
 
@@ -285,8 +292,7 @@ export function computeTrendStats(
   const map = new Map<string, { income: number; expense: number }>();
 
   for (const tx of transactions) {
-    const cat = (tx.category || '').trim();
-    if (EXCLUDED_FLOW_CATEGORIES.has(cat)) continue;
+    if (isExcludedFlowTransaction(tx)) continue;
 
     const rawDate = (tx.date || '').trim();
     if (!rawDate) continue;

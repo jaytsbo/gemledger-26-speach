@@ -7,6 +7,7 @@ import {
 } from '../types/ledger';
 import { normalizeCurrencyCode } from '../utils/currency';
 import { normalizeDateStr, normalizeTimeStr } from '../utils/dateTime';
+import { normalizeTags } from '../utils/reimbursement';
 import { fallbackParseTransaction } from './fallbackParser';
 
 const USER_GEMINI_KEY_STORAGE = 'GEMLEDGER_USER_GEMINI_API_KEY';
@@ -36,6 +37,10 @@ export const BOOKKEEPER_RESPONSE_SCHEMA = {
           date: { type: 'STRING' },
           time: { type: 'STRING' },
           note: { type: 'STRING' },
+          tags: { type: 'ARRAY', items: { type: 'STRING' } },
+          projectId: { type: 'STRING' },
+          splitGroupKey: { type: 'STRING' },
+          reimbursementStatus: { type: 'STRING' },
         },
         required: ['name', 'amount', 'currency', 'category', 'account', 'date', 'time', 'note'],
       },
@@ -405,21 +410,57 @@ export async function testUserGeminiApiKey(
   }
 }
 
+type RawGeminiDraft = Partial<AIParsedDraft> & { splitGroupKey?: unknown };
+
+function generateSplitGroupId(): string {
+  return `split_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function getActiveProjects(settings: CustomSettings): Array<{ id: string; name: string }> {
+  if (!Array.isArray(settings.projects)) return [];
+  return settings.projects
+    .filter((p) => p && !p.archived && typeof p.id === 'string' && p.id.trim() && typeof p.name === 'string' && p.name.trim())
+    .map((p) => ({ id: p.id.trim(), name: p.name.trim() }));
+}
+
+function resolveProjectId(candidate: unknown, settings: CustomSettings): string | undefined {
+  if (typeof candidate !== 'string') return undefined;
+  const trimmed = candidate.trim();
+  if (!trimmed) return undefined;
+  const active = getActiveProjects(settings);
+  if (active.length === 0) return undefined;
+  const byId = active.find((p) => p.id === trimmed);
+  if (byId) return byId.id;
+  const lower = trimmed.toLowerCase();
+  const byName = active.find((p) => p.name.toLowerCase() === lower);
+  return byName?.id;
+}
+
 function buildDirectSystemPrompt(
   currentDateStr: string,
   currentTimeStr: string,
   settings: CustomSettings,
 ): string {
-  return [
+  const activeProjects = getActiveProjects(settings);
+  const lines = [
     `記帳助手。現在:${currentDateStr} ${currentTimeStr}。預設幣別:${settings.baseCurrency || 'TWD'}。`,
     `分類白名單:${JSON.stringify(settings.categories)}`,
     `帳戶白名單:${JSON.stringify(settings.accounts)}`,
+  ];
+  if (activeProjects.length > 0) {
+    lines.push(`專案清單:${JSON.stringify(activeProjects)}`);
+  }
+  lines.push(
     `規則:`,
     `1.日期時間未指定時用 ${currentDateStr} / ${currentTimeStr}（YYYY-MM-DD / HH:mm）。`,
     `2.金額：收入為正數，支出為負數；category/account 必選白名單。`,
-    `3.reply 限一句≤20字繁中短句；語音輸入必以「🗣️ 聽到：「<≤15字摘要>」\\n」開頭再接短句。`,
-    `4.輸出JSON:{"reply":"","transactions":[{"name":"","amount":-100,"currency":"TWD","category":"","account":"","date":"${currentDateStr}","time":"${currentTimeStr}","note":""}]}`,
-  ].join('\n');
+    `3.擷取 #標籤（去除#）放入 tags；若提及專案名稱則填入對應專案清單 id 至 projectId。`,
+    `4.同一筆消費拆成多筆子項（如全聯1000拆600食、400代墊）時，子項填相同 splitGroupKey（如"g1"）。`,
+    `5.category 為「代墊款」或口語提及幫人代墊/先墊（非代墊回收）時，填 reimbursementStatus:"pending"。`,
+    `6.reply 限一句≤20字繁中短句；語音輸入必以「🗣️ 聽到：「<≤15字摘要>」\\n」開頭再接短句。`,
+    `7.輸出JSON:{"reply":"","transactions":[{"name":"","amount":-100,"currency":"TWD","category":"","account":"","date":"${currentDateStr}","time":"${currentTimeStr}","note":"","tags":[],"projectId":"","splitGroupKey":"","reimbursementStatus":""}]}`,
+  );
+  return lines.join('\n');
 }
 
 function matchWhitelist(
@@ -437,7 +478,7 @@ function matchWhitelist(
 }
 
 function sanitizeGeminiDraft(
-  draft: Partial<AIParsedDraft>,
+  draft: RawGeminiDraft,
   settings: CustomSettings,
   currentDateStr: string,
   currentTimeStr: string,
@@ -461,15 +502,29 @@ function sanitizeGeminiDraft(
           ? '醫療/雜項'
           : categories[0] || '食';
 
+  const category = matchWhitelist(draft.category, categories, categoryFallback);
+  const tags = normalizeTags(draft.tags);
+  const projectId = resolveProjectId(draft.projectId, settings);
+  const rawReimb = typeof draft.reimbursementStatus === 'string' ? draft.reimbursementStatus.trim() : '';
+  const reimbursementStatus: 'pending' | 'settled' | undefined =
+    rawReimb === 'pending' || rawReimb === 'settled'
+      ? rawReimb
+      : category === '代墊款' && amount < 0
+        ? 'pending'
+        : undefined;
+
   return {
     name: typeof draft.name === 'string' && draft.name.trim() ? draft.name.trim() : 'AI 記帳項目',
     amount,
     currency: normalizeCurrencyCode(draft.currency, settings.baseCurrency || 'TWD'),
-    category: matchWhitelist(draft.category, categories, categoryFallback),
+    category,
     account: matchWhitelist(draft.account, accounts, accountFallback),
     date: normalizeDateStr(draft.date, currentDateStr),
     time: normalizeTimeStr(draft.time, currentTimeStr),
     note: typeof draft.note === 'string' ? draft.note.trim() : '',
+    ...(tags.length > 0 ? { tags } : {}),
+    ...(projectId ? { projectId } : {}),
+    ...(reimbursementStatus ? { reimbursementStatus } : {}),
   };
 }
 
@@ -634,10 +689,34 @@ async function executeSingleGeminiAttempt(params: {
       };
     }
 
-    const rawDrafts = Array.isArray(parsed.transactions) ? parsed.transactions : [];
-    const drafts = rawDrafts
-      .filter((d): d is Partial<AIParsedDraft> => Boolean(d && typeof d === 'object'))
-      .map((d) => sanitizeGeminiDraft(d, settings, currentDateStr, currentTimeStr));
+    const rawDrafts = (Array.isArray(parsed.transactions) ? parsed.transactions : []).filter(
+      (d): d is RawGeminiDraft => Boolean(d && typeof d === 'object'),
+    );
+    const keyCounts = new Map<string, number>();
+    const rawKeys = rawDrafts.map((d) => {
+      const k =
+        typeof d.splitGroupKey === 'string' && d.splitGroupKey.trim()
+          ? d.splitGroupKey.trim()
+          : typeof d.splitGroupId === 'string' && d.splitGroupId.trim()
+            ? d.splitGroupId.trim()
+            : '';
+      if (k) keyCounts.set(k, (keyCounts.get(k) ?? 0) + 1);
+      return k;
+    });
+    const keyToGroupId = new Map<string, string>();
+    const drafts = rawDrafts.map((d, i) => {
+      const base = sanitizeGeminiDraft(d, settings, currentDateStr, currentTimeStr);
+      const rawKey = rawKeys[i];
+      if (rawKey && (keyCounts.get(rawKey) ?? 0) >= 2) {
+        let groupId = keyToGroupId.get(rawKey);
+        if (!groupId) {
+          groupId = generateSplitGroupId();
+          keyToGroupId.set(rawKey, groupId);
+        }
+        return { ...base, splitGroupId: groupId };
+      }
+      return base;
+    });
     console.log(
       `[GeminiDirect/callGeminiDirectWithKey] Success - Model:${model}, RawDrafts:${rawDrafts.length}, Drafts:${drafts.length}`,
     );

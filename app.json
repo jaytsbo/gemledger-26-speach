@@ -2,7 +2,7 @@
   "expo": {
     "name": "GemLedger-26",
     "slug": "gemledger-26",
-    "version": "2.1.6",
+    "version": "2.2.0",
     "orientation": "portrait",
     "scheme": "gemledger",
     "userInterfaceStyle": "automatic",
@@ -17,7 +17,7 @@
     },
     "android": {
       "package": "com.gemledger.app",
-      "versionCode": 13,
+      "versionCode": 14,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.READ_MEDIA_IMAGES",
@@ -47,7 +47,8 @@
           }
         }
       ],
-      "./plugins/withAndroidBuildFix.js"
+      "./plugins/withAndroidBuildFix.js",
+      "./plugins/withAndroidQuickWidgets.js"
     ],
     "experiments": {
       "typedRoutes": true
