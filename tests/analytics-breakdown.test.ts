@@ -368,22 +368,24 @@ describe('filterTransactions flow & blank fallback normalization', () => {
     flow: 'ALL',
   };
 
-  it('applies pure sign filtering for flow without excluding neutral categories, and excludes zeros', () => {
+  it('excludes reimbursements from expense/income flow filters while keeping ALL intact and excluding zeros', () => {
     const txs: Transaction[] = [
       makeTx({ id: 1, category: '食', amount: -200 }),
       makeTx({ id: 2, category: '內部轉帳', amount: -5000 }),
-      makeTx({ id: 3, category: '代墊款', amount: -1200 }),
+      makeTx({ id: 3, category: '代墊款', amount: -1200, reimbursementStatus: 'pending' }),
       makeTx({ id: 4, category: '初始資產', amount: 100000 }),
       makeTx({ id: 5, category: '收入', amount: 60000 }),
       makeTx({ id: 6, category: '內部轉帳', amount: 5000 }),
       makeTx({ id: 7, category: '食', amount: 0 }),
       makeTx({ id: 8, category: '食', amount: Number.NaN }),
+      makeTx({ id: 9, category: '代墊回收', amount: 1200 }),
+      makeTx({ id: 10, category: '食', amount: -350, reimbursementStatus: 'pending' }),
     ];
 
     const expenses = filterTransactions(txs, { ...baseFilters, flow: 'expense' });
     assert.deepEqual(
       expenses.map((tx) => tx.id),
-      [3, 2, 1],
+      [2, 1],
     );
 
     const incomes = filterTransactions(txs, { ...baseFilters, flow: 'income' });
@@ -393,7 +395,7 @@ describe('filterTransactions flow & blank fallback normalization', () => {
     );
 
     const all = filterTransactions(txs, { ...baseFilters, flow: 'ALL' });
-    assert.equal(all.length, 8);
+    assert.equal(all.length, 10);
   });
 
   it('matches trimmed account and normalizes blank category to 未分類 when filtering', () => {

@@ -13,12 +13,20 @@ import { compareIdsDesc } from './dateTime';
 
 export const EXCLUDED_FLOW_CATEGORIES = new Set(['初始資產', '內部轉帳', '代墊款', '代墊回收']);
 
+export function isReimbursementTransaction(
+  tx: Pick<Transaction, 'category' | 'reimbursementStatus'>,
+): boolean {
+  const cat = (tx.category || '').trim();
+  if (cat === '代墊款' || cat === '代墊回收') return true;
+  return tx.reimbursementStatus === 'pending' || tx.reimbursementStatus === 'settled';
+}
+
 export function isExcludedFlowTransaction(
   tx: Pick<Transaction, 'category' | 'reimbursementStatus'>,
 ): boolean {
   const cat = (tx.category || '').trim();
   if (EXCLUDED_FLOW_CATEGORIES.has(cat)) return true;
-  return tx.reimbursementStatus === 'pending' || tx.reimbursementStatus === 'settled';
+  return isReimbursementTransaction(tx);
 }
 
 export type FlowType = 'expense' | 'income';
@@ -436,11 +444,15 @@ export function filterTransactions(
         return false;
       }
 
-      if (filters.flow === 'expense' && !(Number(tx.amount) < 0)) {
-        return false;
+      if (filters.flow === 'expense') {
+        if (isReimbursementTransaction(tx) || !(Number(tx.amount) < 0)) {
+          return false;
+        }
       }
-      if (filters.flow === 'income' && !(Number(tx.amount) > 0)) {
-        return false;
+      if (filters.flow === 'income') {
+        if (isReimbursementTransaction(tx) || !(Number(tx.amount) > 0)) {
+          return false;
+        }
       }
 
       if (query) {
