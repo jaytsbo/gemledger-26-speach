@@ -51,6 +51,55 @@ export interface TransactionInput {
   note?: string;
 }
 
+export type BudgetStatus = 'safe' | 'warning' | 'over';
+
+export type ThemePreset = 'fintech' | 'cyberpunk' | 'chiikawa';
+
+export type ChiikawaCharacterId = 'chiikawa' | 'hachiware' | 'usagi';
+
+export type ChiikawaMascotSetting = ChiikawaCharacterId | 'none';
+
+export type ChiikawaSnackId = 'pudding' | 'ramen' | 'mega_pudding';
+
+export type ChiikawaMood =
+  | 'idle'
+  | 'happy'
+  | 'shy'
+  | 'pet'
+  | 'eating'
+  | 'celebrate'
+  | 'worried'
+  | 'crying';
+
+export interface ChiikawaCompanionState {
+  character: ChiikawaMascotSetting;
+  stars: number;
+  intimacyExp: number;
+  totalFedCount: number;
+  lastSnack?: ChiikawaSnackId;
+}
+
+export interface BudgetConfig {
+  currency: CurrencyCode;
+  warningThresholdPercent: number;
+  totalCapDefault?: number | null;
+  totalCapOverrides?: Record<string, number>;
+  categoryDefaults: Record<string, number>;
+  monthlyOverrides?: Record<string, Record<string, number>>;
+}
+
+export interface BudgetAlertPayload {
+  id: string;
+  yearMonth: string;
+  category: string;
+  status: Exclude<BudgetStatus, 'safe'>;
+  spent: number;
+  limit: number;
+  percentage: number;
+  currency: CurrencyCode;
+  triggerTxName?: string;
+}
+
 export interface CustomSettings {
   accounts: string[];
   categories: string[];
@@ -59,6 +108,9 @@ export interface CustomSettings {
   accountIcons?: Record<string, string>;
   simulate503?: boolean;
   themeMode?: 'light' | 'dark' | 'system';
+  themePreset?: ThemePreset;
+  chiikawaCompanion?: ChiikawaCompanionState;
+  budgetConfig?: BudgetConfig;
 }
 
 export interface ExchangeRates {
@@ -145,6 +197,8 @@ export interface TrendPoint {
   net: number;
 }
 
+export type FlowFilter = 'ALL' | 'expense' | 'income';
+
 export interface FilterState {
   year: string; // 'ALL' or '2026'
   month: string; // 'ALL' or '01'..'12'
@@ -153,6 +207,7 @@ export interface FilterState {
   category: string; // 'ALL' or category name
   currency: string; // 'ALL' or CurrencyCode
   searchQuery: string;
+  flow?: FlowFilter;
 }
 
 export interface ApiActionResult {

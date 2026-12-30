@@ -11,6 +11,7 @@ import {
 import Svg, { Circle, Defs, Line, RadialGradient, Stop } from 'react-native-svg';
 import { useScreenActive } from '../../hooks/useScreenActive';
 import { useAppTheme } from '../../theme/ThemeContext';
+import { ChiikawaWarmBackground } from '../chiikawa/ChiikawaWarmBackground';
 
 const WEB_NODE_COUNT = 38;
 const WEB_CONNECTION_DIST = 135;
@@ -230,8 +231,21 @@ function stepSimulation(
   }
 }
 
-export function CyberNeuralBackground(): JSX.Element {
-  const { isDark } = useAppTheme();
+export function CyberNeuralBackground(): JSX.Element | null {
+  const { isDark, isFintech, isChiikawa } = useAppTheme();
+
+  if (isFintech) {
+    return null;
+  }
+
+  if (isChiikawa) {
+    return <ChiikawaWarmBackground />;
+  }
+
+  return <CyberNeuralBackgroundInner isDark={isDark} />;
+}
+
+function CyberNeuralBackgroundInner({ isDark }: { isDark: boolean }): JSX.Element {
   const isActive = useScreenActive();
 
   // Tri-Color Flowing Aurora Energy Clouds (paused automatically when screen/app is inactive)

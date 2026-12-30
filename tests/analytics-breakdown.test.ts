@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { getAccountMeta, getCategoryMeta } from '../src/theme/colors';
-import { Transaction } from '../src/types/ledger';
+import { FilterState, Transaction } from '../src/types/ledger';
 import {
   BreakdownStat,
+  buildAnalyticsDrilldownFilter,
   computeFlowBreakdown,
+  deriveHomeTimeSelection,
+  filterTransactions,
 } from '../src/utils/analytics';
 import { DEFAULT_EXCHANGE_RATES } from '../src/utils/currency';
 
@@ -208,5 +211,174 @@ describe('computeFlowBreakdown', () => {
     assert.equal(incAcc[0].key, '現金');
     assert.equal(incAcc[0].amount, 250);
     assert.equal(incAcc[0].percentage, 100);
+  });
+});
+
+describe('buildAnalyticsDrilldownFilter', () => {
+  it('maps all/year/month/day × category/account × expense/income and blank fallbacks', () => {
+    assert.deepEqual(
+      buildAnalyticsDrilldownFilter({
+        timeMode: 'all',
+        selectedTimeValue: 'ALL',
+        flow: 'expense',
+        dimension: 'category',
+        key: '食',
+      }),
+      {
+        year: 'ALL',
+        month: 'ALL',
+        date: '',
+        account: 'ALL',
+        category: '食',
+        currency: 'ALL',
+        searchQuery: '',
+        flow: 'expense',
+      },
+    );
+
+    assert.deepEqual(
+      buildAnalyticsDrilldownFilter({
+        timeMode: 'year',
+        selectedTimeValue: '2026',
+        flow: 'income',
+        dimension: 'account',
+        key: '永豐銀行',
+      }),
+      {
+        year: '2026',
+        month: 'ALL',
+        date: '',
+        account: '永豐銀行',
+        category: 'ALL',
+        currency: 'ALL',
+        searchQuery: '',
+        flow: 'income',
+      },
+    );
+
+    assert.deepEqual(
+      buildAnalyticsDrilldownFilter({
+        timeMode: 'month',
+        selectedTimeValue: '2026-11',
+        flow: 'expense',
+        dimension: 'account',
+        key: '   ',
+      }),
+      {
+        year: '2026',
+        month: '11',
+        date: '',
+        account: '現金',
+        category: 'ALL',
+        currency: 'ALL',
+        searchQuery: '',
+        flow: 'expense',
+      },
+    );
+
+    assert.deepEqual(
+      buildAnalyticsDrilldownFilter({
+        timeMode: 'day',
+        selectedTimeValue: '2026-11-20',
+        flow: 'income',
+        dimension: 'category',
+        key: '',
+      }),
+      {
+        year: '2026',
+        month: '11',
+        date: '2026-11-20',
+        account: 'ALL',
+        category: '未分類',
+        currency: 'ALL',
+        searchQuery: '',
+        flow: 'income',
+      },
+    );
+  });
+});
+
+describe('deriveHomeTimeSelection', () => {
+  it('derives day, month, year, and recent modes from FilterState', () => {
+    assert.deepEqual(
+      deriveHomeTimeSelection({ year: '2026', month: '11', date: '2026-11-20' }),
+      { timeMode: 'day', selectedTimeValue: '2026-11-20' },
+    );
+
+    assert.deepEqual(
+      deriveHomeTimeSelection({ year: '2026', month: '11', date: '' }),
+      { timeMode: 'month', selectedTimeValue: '2026-11' },
+    );
+
+    assert.deepEqual(
+      deriveHomeTimeSelection({ year: '2026', month: 'ALL', date: '' }),
+      { timeMode: 'year', selectedTimeValue: '2026' },
+    );
+
+    assert.deepEqual(
+      deriveHomeTimeSelection({ year: 'ALL', month: 'ALL', date: '' }),
+      { timeMode: 'recent', selectedTimeValue: 'RECENT' },
+    );
+  });
+});
+
+describe('filterTransactions flow & blank fallback normalization', () => {
+  const baseFilters: FilterState = {
+    year: 'ALL',
+    month: 'ALL',
+    date: '',
+    account: 'ALL',
+    category: 'ALL',
+    currency: 'ALL',
+    searchQuery: '',
+    flow: 'ALL',
+  };
+
+  it('applies pure sign filtering for flow without excluding neutral categories, and excludes zeros', () => {
+    const txs: Transaction[] = [
+      makeTx({ id: 1, category: '食', amount: -200 }),
+      makeTx({ id: 2, category: '內部轉帳', amount: -5000 }),
+      makeTx({ id: 3, category: '代墊款', amount: -1200 }),
+      makeTx({ id: 4, category: '初始資產', amount: 100000 }),
+      makeTx({ id: 5, category: '收入', amount: 60000 }),
+      makeTx({ id: 6, category: '內部轉帳', amount: 5000 }),
+      makeTx({ id: 7, category: '食', amount: 0 }),
+      makeTx({ id: 8, category: '食', amount: Number.NaN }),
+    ];
+
+    const expenses = filterTransactions(txs, { ...baseFilters, flow: 'expense' });
+    assert.deepEqual(
+      expenses.map((tx) => tx.id),
+      [3, 2, 1],
+    );
+
+    const incomes = filterTransactions(txs, { ...baseFilters, flow: 'income' });
+    assert.deepEqual(
+      incomes.map((tx) => tx.id),
+      [6, 5, 4],
+    );
+
+    const all = filterTransactions(txs, { ...baseFilters, flow: 'ALL' });
+    assert.equal(all.length, 8);
+  });
+
+  it('matches trimmed account and normalizes blank category to 未分類 when filtering', () => {
+    const txs: Transaction[] = [
+      makeTx({ id: 1, account: '   ', category: '   ', amount: -100 }),
+      makeTx({ id: 2, account: ' 現金 ', category: '未分類', amount: -200 }),
+      makeTx({ id: 3, account: '玉山銀行', category: '食', amount: -300 }),
+    ];
+
+    const byCash = filterTransactions(txs, { ...baseFilters, account: '現金' });
+    assert.deepEqual(
+      byCash.map((tx) => tx.id),
+      [2],
+    );
+
+    const byUncategorized = filterTransactions(txs, { ...baseFilters, category: '未分類' });
+    assert.deepEqual(
+      byUncategorized.map((tx) => tx.id),
+      [2, 1],
+    );
   });
 });

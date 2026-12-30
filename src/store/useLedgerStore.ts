@@ -5,6 +5,10 @@ import {
   AIBookkeeperResponse,
   AiChatMessage,
   ApiActionResult,
+  BudgetAlertPayload,
+  BudgetConfig,
+  ChiikawaMascotSetting,
+  ChiikawaSnackId,
   CurrencyCode,
   CustomSettings,
   ExchangeRates,
@@ -13,7 +17,21 @@ import {
   TransactionInput,
 } from '../types/ledger';
 import { filterTransactions } from '../utils/analytics';
-import { DEFAULT_EXCHANGE_RATES } from '../utils/currency';
+import {
+  applyFeedSnack,
+  applyPetInteraction,
+  calculateBookkeepStarReward,
+  sanitizeChiikawaCompanion,
+} from '../utils/chiikawaCompanion';
+import {
+  createEmptyBudgetConfig,
+  DEFAULT_BUDGET_WARNING_THRESHOLD,
+  evaluateBudgetAlertsAfterTx,
+  isBudgetEligibleCategory,
+  sanitizeBudgetConfig,
+} from '../utils/budget';
+import { convertCurrency, DEFAULT_EXCHANGE_RATES } from '../utils/currency';
+import { getLocalDateStr } from '../utils/dateTime';
 
 export const DEFAULT_FILTERS: FilterState = {
   year: 'ALL',
@@ -23,6 +41,7 @@ export const DEFAULT_FILTERS: FilterState = {
   category: 'ALL',
   currency: 'ALL',
   searchQuery: '',
+  flow: 'ALL',
 };
 
 export interface LedgerState {
@@ -36,9 +55,43 @@ export interface LedgerState {
   isSyncingFX: boolean;
   initialized: boolean;
   aiChatMessages: AiChatMessage[];
+  budgetToast: BudgetAlertPayload | null;
+  lastBookkeepCelebration: { at: number; starsEarned: number; txCount: number } | null;
 
   initialize: () => Promise<void>;
   refreshAll: (forceRefresh?: boolean) => Promise<void>;
+  dismissBudgetToast: () => void;
+  setChiikawaCharacter: (character: ChiikawaMascotSetting) => Promise<void>;
+  feedChiikawaSnack: (snackId: ChiikawaSnackId) => Promise<{
+    ok: boolean;
+    reason?: 'insufficient_stars';
+    missingStars?: number;
+    expGain: number;
+    starsLeft: number;
+  }>;
+  recordChiikawaPet: () => Promise<{ gained: boolean; intimacyExp: number }>;
+  updateBudgetConfig: (nextConfig: BudgetConfig) => Promise<ApiActionResult>;
+  setCategoryBudget: (params: {
+    category: string;
+    amount: number;
+    scope: 'default' | 'month';
+    yearMonth?: string;
+  }) => Promise<ApiActionResult>;
+  clearCategoryBudget: (params: {
+    category: string;
+    scope: 'default' | 'month';
+    yearMonth?: string;
+  }) => Promise<ApiActionResult>;
+  setTotalBudgetCap: (params: {
+    amount: number | null;
+    scope: 'default' | 'month';
+    yearMonth?: string;
+  }) => Promise<ApiActionResult>;
+  saveBatchBudgets: (params: {
+    totalCapDefault?: number | null;
+    warningThresholdPercent?: number;
+    categoryDefaults: Record<string, number>;
+  }) => Promise<ApiActionResult>;
   setAiChatMessages: (
     next: AiChatMessage[] | ((prev: AiChatMessage[]) => AiChatMessage[]),
   ) => void;
@@ -72,6 +125,7 @@ export interface LedgerState {
 }
 
 const AI_CHAT_SAVE_DEBOUNCE_MS = 400;
+const PET_EXP_THROTTLE_MS = 4000;
 
 let initPromise: Promise<void> | null = null;
 let settingsMutationQueue: Promise<unknown> = Promise.resolve();
@@ -80,6 +134,7 @@ let aiChatPersistEpoch = 0;
 let aiChatStorageQueue: Promise<unknown> = Promise.resolve();
 let fxApplyEpoch = 0;
 let fxSyncInFlightCount = 0;
+let lastPetExpAt = 0;
 
 function enqueueSettingsMutation<T>(task: () => Promise<T>): Promise<T> {
   const next = settingsMutationQueue.then(task, task);
@@ -91,6 +146,27 @@ function enqueueAiChatStorage<T>(task: () => Promise<T>): Promise<T> {
   const next = aiChatStorageQueue.then(task, task);
   aiChatStorageQueue = next.catch(() => {});
   return next;
+}
+
+function isBudgetConfigEmpty(config?: BudgetConfig): boolean {
+  if (!config) return true;
+  const hasTotalDefault = typeof config.totalCapDefault === 'number' && config.totalCapDefault > 0;
+  const hasTotalOverrides = Object.keys(config.totalCapOverrides ?? {}).length > 0;
+  const hasCategoryDefaults = Object.keys(config.categoryDefaults ?? {}).length > 0;
+  const hasMonthlyOverrides = Object.keys(config.monthlyOverrides ?? {}).length > 0;
+  return !hasTotalDefault && !hasTotalOverrides && !hasCategoryDefaults && !hasMonthlyOverrides;
+}
+
+function hasBudgetMonthlyOverrides(config?: BudgetConfig): boolean {
+  if (!config) return false;
+  return (
+    Object.keys(config.totalCapOverrides ?? {}).length > 0 ||
+    Object.keys(config.monthlyOverrides ?? {}).length > 0
+  );
+}
+
+function roundBudgetValue(value: number): number {
+  return Math.round(value * 100) / 100;
 }
 
 export const useLedgerStore = create<LedgerState>((set, get) => {
@@ -130,6 +206,43 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     });
   };
 
+  const awardBookkeepStars = (items: TransactionInput[]): void => {
+    const starsEarned = calculateBookkeepStarReward(items);
+    if (starsEarned <= 0) return;
+    set({
+      lastBookkeepCelebration: {
+        at: Date.now(),
+        starsEarned,
+        txCount: items.length,
+      },
+    });
+    console.log(
+      `[LedgerStore/awardBookkeepStars] Triggered - Tx:${items.length}, StarsEarned:${starsEarned}`,
+    );
+    void enqueueSettingsMutation(async () => {
+      const currentSettings = get().settings;
+      const currentCompanion = sanitizeChiikawaCompanion(currentSettings.chiikawaCompanion);
+      const nextCompanion = {
+        ...currentCompanion,
+        stars: Math.min(Number.MAX_SAFE_INTEGER, currentCompanion.stars + starsEarned),
+      };
+      const nextSettings: CustomSettings = {
+        ...currentSettings,
+        chiikawaCompanion: nextCompanion,
+      };
+      await ApiService.saveCustomSettings(nextSettings);
+      await syncSettings();
+      console.log(
+        `[LedgerStore/awardBookkeepStars] Persisted - Stars:${currentCompanion.stars} -> ${nextCompanion.stars}`,
+      );
+    }).catch((err) => {
+      console.warn(
+        '[LedgerStore/awardBookkeepStars] Failed - Non-blocking star reward skipped:',
+        err instanceof Error ? err.message : 'unknown',
+      );
+    });
+  };
+
   return {
   transactions: [],
   filteredTransactions: [],
@@ -141,6 +254,8 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
   isSyncingFX: false,
   initialized: false,
   aiChatMessages: [],
+  budgetToast: null,
+  lastBookkeepCelebration: null,
 
   initialize: async () => {
     if (get().initialized) return;
@@ -403,6 +518,21 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     console.log(`[LedgerStore/addTransaction] Request - Name:${item.name}, Amt:${item.amount}`);
     const res = await ApiService.addTransaction(item);
     await syncTransactions();
+    awardBookkeepStars([item]);
+    const state = get();
+    const alert = evaluateBudgetAlertsAfterTx({
+      transactions: state.transactions,
+      addedOrUpdatedTxs: [item],
+      budgetConfig: state.settings.budgetConfig,
+      baseCurrency: state.baseCurrency,
+      exchangeRates: state.exchangeRates,
+    });
+    if (alert) {
+      console.log(
+        `[LedgerStore/budgetAlert] Triggered - Category:${alert.category}, Status:${alert.status}, Pct:${alert.percentage.toFixed(1)}%`,
+      );
+      set({ budgetToast: alert });
+    }
     return res;
   },
 
@@ -410,6 +540,21 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     console.log(`[LedgerStore/batchAddTransactions] Request - Count:${items.length}`);
     const res = await ApiService.batchAddTransactions(items);
     await syncTransactions();
+    awardBookkeepStars(items);
+    const state = get();
+    const alert = evaluateBudgetAlertsAfterTx({
+      transactions: state.transactions,
+      addedOrUpdatedTxs: items,
+      budgetConfig: state.settings.budgetConfig,
+      baseCurrency: state.baseCurrency,
+      exchangeRates: state.exchangeRates,
+    });
+    if (alert) {
+      console.log(
+        `[LedgerStore/budgetAlert] Triggered - Category:${alert.category}, Status:${alert.status}, Pct:${alert.percentage.toFixed(1)}%`,
+      );
+      set({ budgetToast: alert });
+    }
     return res;
   },
 
@@ -417,6 +562,20 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     console.log(`[LedgerStore/updateTransaction] Request - Target:${idOrRow}`);
     const res = await ApiService.updateTransaction(idOrRow, item);
     await syncTransactions();
+    const state = get();
+    const alert = evaluateBudgetAlertsAfterTx({
+      transactions: state.transactions,
+      addedOrUpdatedTxs: [item],
+      budgetConfig: state.settings.budgetConfig,
+      baseCurrency: state.baseCurrency,
+      exchangeRates: state.exchangeRates,
+    });
+    if (alert) {
+      console.log(
+        `[LedgerStore/budgetAlert] Triggered - Category:${alert.category}, Status:${alert.status}, Pct:${alert.percentage.toFixed(1)}%`,
+      );
+      set({ budgetToast: alert });
+    }
     return res;
   },
 
@@ -546,6 +705,364 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     return res;
   },
 
+  dismissBudgetToast: () => {
+    set({ budgetToast: null });
+  },
+
+  setChiikawaCharacter: async (character: ChiikawaMascotSetting) => {
+    return enqueueSettingsMutation(async () => {
+      const currentSettings = get().settings;
+      const currentCompanion = sanitizeChiikawaCompanion(currentSettings.chiikawaCompanion);
+      const nextCompanion = sanitizeChiikawaCompanion({
+        ...currentCompanion,
+        character,
+      });
+      const nextSettings: CustomSettings = {
+        ...currentSettings,
+        chiikawaCompanion: nextCompanion,
+      };
+      console.log(
+        `[LedgerStore/setChiikawaCharacter] Update - Character:${nextCompanion.character}`,
+      );
+      set({ settings: nextSettings });
+      try {
+        await ApiService.saveCustomSettings(nextSettings);
+        await syncSettings();
+      } catch (err) {
+        console.warn(
+          '[LedgerStore/setChiikawaCharacter] Rollback - Save failed, restoring previous settings:',
+          err instanceof Error ? err.message : 'unknown',
+        );
+        set({ settings: currentSettings });
+        throw err;
+      }
+    });
+  },
+
+  feedChiikawaSnack: async (snackId: ChiikawaSnackId) => {
+    return enqueueSettingsMutation(async () => {
+      const currentSettings = get().settings;
+      const currentCompanion = sanitizeChiikawaCompanion(currentSettings.chiikawaCompanion);
+      const result = applyFeedSnack(currentCompanion, snackId);
+      if (!result.ok) {
+        console.log(
+          `[LedgerStore/feedChiikawaSnack] Denied - Snack:${snackId}, Reason:${result.reason}, Missing:${result.missingStars ?? 0}`,
+        );
+        return {
+          ok: false,
+          reason: result.reason,
+          missingStars: result.missingStars,
+          expGain: 0,
+          starsLeft: currentCompanion.stars,
+        };
+      }
+      const nextSettings: CustomSettings = {
+        ...currentSettings,
+        chiikawaCompanion: result.next,
+      };
+      console.log(
+        `[LedgerStore/feedChiikawaSnack] Feed - Snack:${snackId}, ExpGain:${result.expGain}, StarsLeft:${result.next.stars}`,
+      );
+      set({ settings: nextSettings });
+      try {
+        await ApiService.saveCustomSettings(nextSettings);
+        await syncSettings();
+        return {
+          ok: true,
+          expGain: result.expGain,
+          starsLeft: result.next.stars,
+        };
+      } catch (err) {
+        console.warn(
+          '[LedgerStore/feedChiikawaSnack] Rollback - Save failed, restoring previous companion state:',
+          err instanceof Error ? err.message : 'unknown',
+        );
+        set({ settings: currentSettings });
+        throw err;
+      }
+    });
+  },
+
+  recordChiikawaPet: async () => {
+    const now = Date.now();
+    const currentCompanion = sanitizeChiikawaCompanion(get().settings.chiikawaCompanion);
+    if (now - lastPetExpAt < PET_EXP_THROTTLE_MS) {
+      console.log(
+        `[LedgerStore/recordChiikawaPet] Throttled - ElapsedMs:${now - lastPetExpAt}, Exp:${currentCompanion.intimacyExp}`,
+      );
+      return { gained: false, intimacyExp: currentCompanion.intimacyExp };
+    }
+    lastPetExpAt = now;
+    return enqueueSettingsMutation(async () => {
+      const latestSettings = get().settings;
+      const latestCompanion = sanitizeChiikawaCompanion(latestSettings.chiikawaCompanion);
+      const nextCompanion = applyPetInteraction(latestCompanion);
+      const nextSettings: CustomSettings = {
+        ...latestSettings,
+        chiikawaCompanion: nextCompanion,
+      };
+      console.log(
+        `[LedgerStore/recordChiikawaPet] Pet - Exp:${latestCompanion.intimacyExp} -> ${nextCompanion.intimacyExp}`,
+      );
+      set({ settings: nextSettings });
+      try {
+        await ApiService.saveCustomSettings(nextSettings);
+        await syncSettings();
+        return { gained: true, intimacyExp: nextCompanion.intimacyExp };
+      } catch (err) {
+        console.warn(
+          '[LedgerStore/recordChiikawaPet] Rollback - Save failed, restoring previous companion state:',
+          err instanceof Error ? err.message : 'unknown',
+        );
+        set({ settings: latestSettings });
+        return { gained: false, intimacyExp: latestCompanion.intimacyExp };
+      }
+    });
+  },
+
+  updateBudgetConfig: async (nextConfig: BudgetConfig) => {
+    return enqueueSettingsMutation(async () => {
+      const current = get().settings;
+      const sanitized = sanitizeBudgetConfig(nextConfig, get().baseCurrency);
+      const nextSettings: CustomSettings = { ...current };
+      if (sanitized) {
+        nextSettings.budgetConfig = sanitized;
+      } else {
+        delete nextSettings.budgetConfig;
+      }
+      console.log(
+        `[LedgerStore/updateBudgetConfig] Request - Currency:${sanitized?.currency ?? 'none'}`,
+      );
+      const res = await ApiService.saveCustomSettings(nextSettings);
+      await syncSettings();
+      return res;
+    });
+  },
+
+  setCategoryBudget: async ({ category, amount, scope, yearMonth }) => {
+    const cleanCat = (category || '').trim();
+    if (!isBudgetEligibleCategory(cleanCat)) {
+      throw new Error(`分類「${cleanCat || '未命名'}」不適用預算設定`);
+    }
+    return enqueueSettingsMutation(async () => {
+      const { settings, baseCurrency, exchangeRates } = get();
+      const currentConfig = sanitizeBudgetConfig(settings.budgetConfig, baseCurrency);
+      const baseConfig =
+        !currentConfig || isBudgetConfigEmpty(currentConfig)
+          ? createEmptyBudgetConfig(baseCurrency)
+          : currentConfig;
+
+      const nextDefaults = { ...(baseConfig.categoryDefaults ?? {}) };
+      const nextOverrides: Record<string, Record<string, number>> = {};
+      for (const [ym, map] of Object.entries(baseConfig.monthlyOverrides ?? {})) {
+        nextOverrides[ym] = { ...map };
+      }
+
+      const targetYm = (yearMonth || getLocalDateStr().slice(0, 7)).trim();
+      const numAmt = Number(amount);
+
+      if (!Number.isFinite(numAmt) || numAmt <= 0) {
+        if (scope === 'month') {
+          if (nextOverrides[targetYm]) {
+            delete nextOverrides[targetYm][cleanCat];
+            if (Object.keys(nextOverrides[targetYm]).length === 0) {
+              delete nextOverrides[targetYm];
+            }
+          }
+        } else {
+          delete nextDefaults[cleanCat];
+        }
+      } else {
+        const storedAmt = roundBudgetValue(
+          convertCurrency(numAmt, baseCurrency, baseConfig.currency, exchangeRates),
+        );
+        if (scope === 'month') {
+          nextOverrides[targetYm] = {
+            ...(nextOverrides[targetYm] ?? {}),
+            [cleanCat]: storedAmt,
+          };
+        } else {
+          nextDefaults[cleanCat] = storedAmt;
+        }
+      }
+
+      const nextConfig = sanitizeBudgetConfig(
+        {
+          ...baseConfig,
+          categoryDefaults: nextDefaults,
+          monthlyOverrides: nextOverrides,
+        },
+        baseCurrency,
+      );
+
+      console.log(
+        `[LedgerStore/setCategoryBudget] Request - Cat:${cleanCat}, Scope:${scope}, Amt:${numAmt} ${baseCurrency}`,
+      );
+      const res = await ApiService.saveCustomSettings({
+        ...settings,
+        budgetConfig: nextConfig,
+      });
+      await syncSettings();
+      return res;
+    });
+  },
+
+  clearCategoryBudget: async ({ category, scope, yearMonth }) => {
+    const cleanCat = (category || '').trim();
+    return enqueueSettingsMutation(async () => {
+      const { settings, baseCurrency } = get();
+      const currentConfig = sanitizeBudgetConfig(settings.budgetConfig, baseCurrency);
+      if (!currentConfig) {
+        return { success: true, message: '尚無預算設定' };
+      }
+
+      const nextDefaults = { ...(currentConfig.categoryDefaults ?? {}) };
+      const nextOverrides: Record<string, Record<string, number>> = {};
+      for (const [ym, map] of Object.entries(currentConfig.monthlyOverrides ?? {})) {
+        nextOverrides[ym] = { ...map };
+      }
+
+      const targetYm = (yearMonth || getLocalDateStr().slice(0, 7)).trim();
+      if (scope === 'month') {
+        if (nextOverrides[targetYm]) {
+          delete nextOverrides[targetYm][cleanCat];
+          if (Object.keys(nextOverrides[targetYm]).length === 0) {
+            delete nextOverrides[targetYm];
+          }
+        }
+      } else {
+        delete nextDefaults[cleanCat];
+      }
+
+      const nextConfig = sanitizeBudgetConfig(
+        {
+          ...currentConfig,
+          categoryDefaults: nextDefaults,
+          monthlyOverrides: nextOverrides,
+        },
+        baseCurrency,
+      );
+
+      console.log(
+        `[LedgerStore/clearCategoryBudget] Request - Cat:${cleanCat}, Scope:${scope}, YM:${targetYm}`,
+      );
+      const res = await ApiService.saveCustomSettings({
+        ...settings,
+        budgetConfig: nextConfig,
+      });
+      await syncSettings();
+      return res;
+    });
+  },
+
+  setTotalBudgetCap: async ({ amount, scope, yearMonth }) => {
+    return enqueueSettingsMutation(async () => {
+      const { settings, baseCurrency, exchangeRates } = get();
+      const currentConfig = sanitizeBudgetConfig(settings.budgetConfig, baseCurrency);
+      const baseConfig =
+        !currentConfig || isBudgetConfigEmpty(currentConfig)
+          ? createEmptyBudgetConfig(baseCurrency)
+          : currentConfig;
+
+      const targetYm = (yearMonth || getLocalDateStr().slice(0, 7)).trim();
+      const nextCapOverrides = { ...(baseConfig.totalCapOverrides ?? {}) };
+      let nextCapDefault = baseConfig.totalCapDefault ?? null;
+
+      if (amount === null || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
+        if (scope === 'month') {
+          delete nextCapOverrides[targetYm];
+        } else {
+          nextCapDefault = null;
+        }
+      } else {
+        const storedAmt = roundBudgetValue(
+          convertCurrency(Number(amount), baseCurrency, baseConfig.currency, exchangeRates),
+        );
+        if (scope === 'month') {
+          nextCapOverrides[targetYm] = storedAmt;
+        } else {
+          nextCapDefault = storedAmt;
+        }
+      }
+
+      const nextConfig = sanitizeBudgetConfig(
+        {
+          ...baseConfig,
+          totalCapDefault: nextCapDefault,
+          totalCapOverrides: nextCapOverrides,
+        },
+        baseCurrency,
+      );
+
+      console.log(
+        `[LedgerStore/setTotalBudgetCap] Request - Scope:${scope}, Amt:${amount} ${baseCurrency}`,
+      );
+      const res = await ApiService.saveCustomSettings({
+        ...settings,
+        budgetConfig: nextConfig,
+      });
+      await syncSettings();
+      return res;
+    });
+  },
+
+  saveBatchBudgets: async ({ totalCapDefault, warningThresholdPercent, categoryDefaults }) => {
+    return enqueueSettingsMutation(async () => {
+      const { settings, baseCurrency, exchangeRates } = get();
+      const currentConfig = sanitizeBudgetConfig(settings.budgetConfig, baseCurrency);
+      const keepExistingCurrency =
+        currentConfig !== undefined && hasBudgetMonthlyOverrides(currentConfig);
+      const targetCurrency = keepExistingCurrency ? currentConfig.currency : baseCurrency;
+
+      const nextDefaults: Record<string, number> = {};
+      for (const [rawCat, rawVal] of Object.entries(categoryDefaults ?? {})) {
+        const cat = rawCat.trim();
+        const num = Number(rawVal);
+        if (!isBudgetEligibleCategory(cat) || !Number.isFinite(num) || num <= 0) continue;
+        nextDefaults[cat] = roundBudgetValue(
+          convertCurrency(num, baseCurrency, targetCurrency, exchangeRates),
+        );
+      }
+
+      let nextCapDefault: number | null = null;
+      if (
+        totalCapDefault !== null &&
+        totalCapDefault !== undefined &&
+        Number.isFinite(Number(totalCapDefault)) &&
+        Number(totalCapDefault) > 0
+      ) {
+        nextCapDefault = roundBudgetValue(
+          convertCurrency(Number(totalCapDefault), baseCurrency, targetCurrency, exchangeRates),
+        );
+      }
+
+      const nextConfig = sanitizeBudgetConfig(
+        {
+          currency: targetCurrency,
+          warningThresholdPercent:
+            warningThresholdPercent ??
+            currentConfig?.warningThresholdPercent ??
+            DEFAULT_BUDGET_WARNING_THRESHOLD,
+          totalCapDefault: nextCapDefault,
+          totalCapOverrides: keepExistingCurrency ? currentConfig?.totalCapOverrides ?? {} : {},
+          categoryDefaults: nextDefaults,
+          monthlyOverrides: keepExistingCurrency ? currentConfig?.monthlyOverrides ?? {} : {},
+        },
+        baseCurrency,
+      );
+
+      console.log(
+        `[LedgerStore/saveBatchBudgets] Request - Currency:${targetCurrency}, Categories:${Object.keys(nextDefaults).length}, TotalCap:${nextCapDefault}`,
+      );
+      const res = await ApiService.saveCustomSettings({
+        ...settings,
+        budgetConfig: nextConfig,
+      });
+      await syncSettings();
+      return res;
+    });
+  },
+
   updateSettings: async (patch: Partial<CustomSettings>) => {
     return enqueueSettingsMutation(async () => {
       const merged: CustomSettings = {
@@ -605,6 +1122,8 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
         filters: { ...DEFAULT_FILTERS },
         filteredTransactions: filterTransactions(transactions, DEFAULT_FILTERS),
         baseCurrency: (settings.baseCurrency || 'TWD') as CurrencyCode,
+        budgetToast: null,
+        lastBookkeepCelebration: null,
         isLoading: false,
       });
       return res;

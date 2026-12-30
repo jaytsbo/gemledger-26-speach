@@ -6,14 +6,26 @@ import {
   CustomSettings,
   ExchangeRates,
   SUPPORTED_CURRENCIES,
+  ThemePreset,
   Transaction,
   TransactionInput,
 } from '../types/ledger';
+import {
+  DEFAULT_CHIIKAWA_COMPANION,
+  sanitizeChiikawaCompanion,
+} from '../utils/chiikawaCompanion';
 import {
   DEFAULT_EXCHANGE_RATES,
   normalizeCurrencyCode,
   sanitizeRatesMap,
 } from '../utils/currency';
+import {
+  migrateBudgetOnDelete,
+  migrateBudgetOnMerge,
+  migrateBudgetOnRename,
+  pruneBudgetForCategories,
+  sanitizeBudgetConfig,
+} from '../utils/budget';
 import {
   compareIdsDesc,
   getLocalDateOffset,
@@ -67,6 +79,8 @@ export const DEFAULT_SETTINGS: CustomSettings = {
   baseCurrency: 'TWD',
   simulate503: false,
   themeMode: 'dark',
+  themePreset: 'fintech',
+  chiikawaCompanion: { ...DEFAULT_CHIIKAWA_COMPANION },
 };
 
 export function getDefaultSeedTransactions(): Transaction[] {
@@ -278,6 +292,10 @@ function cleanUniqueStrings(list: unknown): string[] {
   );
 }
 
+function normalizeThemePreset(raw: unknown, fallback: ThemePreset = 'fintech'): ThemePreset {
+  return raw === 'fintech' || raw === 'cyberpunk' || raw === 'chiikawa' ? raw : fallback;
+}
+
 function normalizeLoadedSettings(parsed: Partial<CustomSettings> | null | undefined): CustomSettings | null {
   if (!parsed || !Array.isArray(parsed.accounts) || !Array.isArray(parsed.categories)) {
     return null;
@@ -289,15 +307,26 @@ function normalizeLoadedSettings(parsed: Partial<CustomSettings> | null | undefi
   }
   const currencies = cleanUniqueStrings(parsed.currencies).map((c) => c.toUpperCase());
   const baseCurrency = normalizeCurrencyCode(parsed.baseCurrency, DEFAULT_SETTINGS.baseCurrency) as CurrencyCode;
+  const budgetConfig = sanitizeBudgetConfig(parsed.budgetConfig, baseCurrency);
+  const themePreset = normalizeThemePreset(parsed.themePreset, 'fintech');
+  const chiikawaCompanion = sanitizeChiikawaCompanion(parsed.chiikawaCompanion);
 
-  return {
+  const normalized: CustomSettings = {
     ...DEFAULT_SETTINGS,
     ...parsed,
     accounts,
     categories,
     currencies: (currencies.length > 0 ? currencies : DEFAULT_SETTINGS.currencies) as CurrencyCode[],
     baseCurrency,
+    themePreset,
+    chiikawaCompanion,
   };
+  if (budgetConfig) {
+    normalized.budgetConfig = budgetConfig;
+  } else {
+    delete normalized.budgetConfig;
+  }
+  return normalized;
 }
 
 function sanitizeLoadedTransaction(raw: Transaction): Transaction {
@@ -944,16 +973,34 @@ export const Database = {
         ? (cleanUniqueStrings(settings.currencies).map((c) => c.toUpperCase()) as CurrencyCode[])
         : current.currencies;
 
+    const nextBaseCurrency = (settings.baseCurrency
+      ? normalizeCurrencyCode(settings.baseCurrency, current.baseCurrency)
+      : current.baseCurrency) as CurrencyCode;
+    const rawBudget = 'budgetConfig' in settings ? settings.budgetConfig : current.budgetConfig;
+    const nextBudgetConfig = sanitizeBudgetConfig(rawBudget, nextBaseCurrency);
+    const nextThemePreset =
+      'themePreset' in settings
+        ? normalizeThemePreset(settings.themePreset, current.themePreset ?? 'fintech')
+        : normalizeThemePreset(current.themePreset, 'fintech');
+    const rawCompanion =
+      'chiikawaCompanion' in settings ? settings.chiikawaCompanion : current.chiikawaCompanion;
+    const nextChiikawaCompanion = sanitizeChiikawaCompanion(rawCompanion);
+
     const merged: CustomSettings = {
       ...current,
       ...settings,
       accounts: nextAccounts,
       categories: nextCategories,
       currencies: nextCurrencies.length > 0 ? nextCurrencies : current.currencies,
-      baseCurrency: (settings.baseCurrency
-        ? normalizeCurrencyCode(settings.baseCurrency, current.baseCurrency)
-        : current.baseCurrency) as CurrencyCode,
+      baseCurrency: nextBaseCurrency,
+      themePreset: nextThemePreset,
+      chiikawaCompanion: nextChiikawaCompanion,
     };
+    if (nextBudgetConfig) {
+      merged.budgetConfig = nextBudgetConfig;
+    } else {
+      delete merged.budgetConfig;
+    }
 
     if (!isNativeMobileRuntime()) {
       LocalStorageBackend.saveSettings(merged);
@@ -1042,6 +1089,14 @@ export const Database = {
         throw new Error('至少需保留 1 個分類');
       }
       settings.categories = nextCategories;
+      if (settings.budgetConfig) {
+        const nextBudget = migrateBudgetOnDelete(settings.budgetConfig, target);
+        if (nextBudget) {
+          settings.budgetConfig = nextBudget;
+        } else {
+          delete settings.budgetConfig;
+        }
+      }
       LocalStorageBackend.saveSettings(settings);
 
       let data = LocalStorageBackend.getTransactions();
@@ -1069,6 +1124,14 @@ export const Database = {
         throw new Error('至少需保留 1 個分類');
       }
       settings.categories = nextCategories;
+      if (settings.budgetConfig) {
+        const nextBudget = migrateBudgetOnDelete(settings.budgetConfig, target);
+        if (nextBudget) {
+          settings.budgetConfig = nextBudget;
+        } else {
+          delete settings.budgetConfig;
+        }
+      }
       await db.runAsync(
         'INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)',
         ['custom_settings', JSON.stringify(settings)],
@@ -1192,13 +1255,24 @@ export const Database = {
     }
 
     const nextCategories = currentSettings.categories.map((c) => (c === oldClean ? newClean : c));
+    const nextBudgetConfig = migrateBudgetOnRename(
+      currentSettings.budgetConfig,
+      oldClean,
+      newClean,
+    );
+    const nextSettings: CustomSettings = {
+      ...currentSettings,
+      categories: nextCategories,
+    };
+    if (nextBudgetConfig) {
+      nextSettings.budgetConfig = nextBudgetConfig;
+    } else {
+      delete nextSettings.budgetConfig;
+    }
     console.log(`[Database/renameCategory] Start - ${oldClean} -> ${newClean}`);
 
     if (!isNativeMobileRuntime()) {
-      LocalStorageBackend.saveSettings({
-        ...currentSettings,
-        categories: nextCategories,
-      });
+      LocalStorageBackend.saveSettings(nextSettings);
       const data = LocalStorageBackend.getTransactions();
       let updatedCount = 0;
       const nowIso = new Date().toISOString();
@@ -1221,7 +1295,7 @@ export const Database = {
     await db.withTransactionAsync(async () => {
       await db.runAsync(
         'INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)',
-        ['custom_settings', JSON.stringify({ ...currentSettings, categories: nextCategories })],
+        ['custom_settings', JSON.stringify(nextSettings)],
       );
       const res = await db.runAsync(
         'UPDATE transactions SET category = ?, updated_at = CURRENT_TIMESTAMP WHERE TRIM(category) = ?',
@@ -1252,13 +1326,24 @@ export const Database = {
     }
 
     const nextCategories = currentSettings.categories.filter((c) => c !== sourceClean);
+    const nextBudgetConfig = migrateBudgetOnMerge(
+      currentSettings.budgetConfig,
+      sourceClean,
+      targetClean,
+    );
+    const nextSettings: CustomSettings = {
+      ...currentSettings,
+      categories: nextCategories,
+    };
+    if (nextBudgetConfig) {
+      nextSettings.budgetConfig = nextBudgetConfig;
+    } else {
+      delete nextSettings.budgetConfig;
+    }
     console.log(`[Database/mergeCategories] Start - ${sourceClean} -> ${targetClean}`);
 
     if (!isNativeMobileRuntime()) {
-      LocalStorageBackend.saveSettings({
-        ...currentSettings,
-        categories: nextCategories,
-      });
+      LocalStorageBackend.saveSettings(nextSettings);
       const data = LocalStorageBackend.getTransactions();
       let movedCount = 0;
       const nowIso = new Date().toISOString();
@@ -1281,7 +1366,7 @@ export const Database = {
     await db.withTransactionAsync(async () => {
       await db.runAsync(
         'INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)',
-        ['custom_settings', JSON.stringify({ ...currentSettings, categories: nextCategories })],
+        ['custom_settings', JSON.stringify(nextSettings)],
       );
       const res = await db.runAsync(
         'UPDATE transactions SET category = ?, updated_at = CURRENT_TIMESTAMP WHERE TRIM(category) = ?',
@@ -1352,12 +1437,22 @@ export const Database = {
       settingsChanged = newAccounts.length > 0 || newCategories.length > 0;
     }
 
+    const nextBudgetConfig =
+      mode === 'overwrite'
+        ? pruneBudgetForCategories(currentSettings.budgetConfig, nextCategories)
+        : currentSettings.budgetConfig;
+
     const nextSettings: CustomSettings = {
       ...currentSettings,
       accounts: nextAccounts,
       categories: nextCategories,
       accountIcons: nextAccountIcons,
     };
+    if (nextBudgetConfig) {
+      nextSettings.budgetConfig = nextBudgetConfig;
+    } else {
+      delete nextSettings.budgetConfig;
+    }
 
     console.log(
       `[Database/importTransactions] Start - Mode:${mode}, Count:${normalized.length}, Accounts:${nextAccounts.length}, Categories:${nextCategories.length}`,

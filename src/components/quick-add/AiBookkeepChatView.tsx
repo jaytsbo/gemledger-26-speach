@@ -1,14 +1,8 @@
 import * as ImagePicker from 'expo-image-picker';
 import {
   AlertTriangle,
-  Camera,
-  Check,
   CheckCheck,
-  Image as ImageIcon,
-  Mic,
-  Send,
   Sparkles,
-  Trash2,
   X,
 } from 'lucide-react-native';
 import React, {
@@ -31,10 +25,10 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { AIDraftCard } from '../AIDraftCard';
+import { ChiikawaCharacterSprite } from '../chiikawa/ChiikawaCharacterSprite';
 import { HudReticle, MONO_FONT } from '../ui/HudReticle';
 import { SpringPressable } from '../ui/SpringPressable';
 import { ApiService } from '../../services/apiService';
@@ -45,9 +39,17 @@ import {
   stopRecording,
 } from '../../services/voiceRecorder';
 import { useLedgerStore } from '../../store/useLedgerStore';
-import { HUD_RADIUS, HUD_RADIUS_LG } from '../../theme/colors';
 import { useAppTheme } from '../../theme/ThemeContext';
-import { AiChatMessage, AIParsedDraft, TransactionInput } from '../../types/ledger';
+import {
+  AiChatMessage,
+  AIParsedDraft,
+  CurrencyCode,
+  ExchangeRates,
+  TransactionInput,
+} from '../../types/ledger';
+import { CHIIKAWA_CHARACTERS, isMascotVisible } from '../../utils/chiikawaCompanion';
+import { AiComposerBar, AiComposerBarHandle } from './AiComposerBar';
+import { AiSkeletonDraftCard } from './AiSkeletonDraftCard';
 import {
   AttachedImage,
   formatDuration,
@@ -60,17 +62,92 @@ import {
 
 export interface AiBookkeepChatViewHandle {
   cancelActiveWork: () => void;
+  requestClearChat: () => void;
 }
 
 export interface AiBookkeepChatViewProps {
   isActive: boolean;
   onDirtyChange: (dirty: boolean) => void;
+  onClearStateChange?: (canClear: boolean) => void;
 }
 
+interface DraftCardSlotProps {
+  msgId: string;
+  draftIdx: number;
+  draft: AIParsedDraft;
+  baseCurrency: CurrencyCode;
+  exchangeRates: ExchangeRates;
+  categories: string[];
+  accounts: string[];
+  isFallback?: boolean;
+  fallbackReason?: string;
+  modelUsed?: string;
+  isSubmitting: boolean;
+  isSaved: boolean;
+  onUpdateDraftByKey: (msgId: string, draftIdx: number, updated: AIParsedDraft) => void;
+  onConfirmByKey: (msgId: string, draftIdx: number, draft: AIParsedDraft) => void;
+}
+
+const DraftCardSlot = React.memo(function DraftCardSlot({
+  msgId,
+  draftIdx,
+  draft,
+  baseCurrency,
+  exchangeRates,
+  categories,
+  accounts,
+  isFallback,
+  fallbackReason,
+  modelUsed,
+  isSubmitting,
+  isSaved,
+  onUpdateDraftByKey,
+  onConfirmByKey,
+}: DraftCardSlotProps) {
+  const handleUpdate = useCallback(
+    (updated: AIParsedDraft) => onUpdateDraftByKey(msgId, draftIdx, updated),
+    [draftIdx, msgId, onUpdateDraftByKey],
+  );
+  const handleConfirm = useCallback(
+    (confirmedDraft: AIParsedDraft) => onConfirmByKey(msgId, draftIdx, confirmedDraft),
+    [draftIdx, msgId, onConfirmByKey],
+  );
+
+  return (
+    <AIDraftCard
+      draft={draft}
+      index={draftIdx}
+      baseCurrency={baseCurrency}
+      exchangeRates={exchangeRates}
+      categories={categories}
+      accounts={accounts}
+      isFallback={isFallback}
+      fallbackReason={fallbackReason}
+      modelUsed={modelUsed}
+      isSubmitting={isSubmitting}
+      isSaved={isSaved}
+      onUpdateDraft={handleUpdate}
+      onConfirm={handleConfirm}
+    />
+  );
+});
+
 export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkeepChatViewProps>(
-  function AiBookkeepChatView({ isActive, onDirtyChange }, ref) {
-    const { colors } = useAppTheme();
+  function AiBookkeepChatView({ isActive, onDirtyChange, onClearStateChange }, ref) {
+    const {
+      colors,
+      isFintech,
+      isCyberpunk,
+      isChiikawa,
+      showHudReticle,
+      borderWidth,
+      radius,
+    } = useAppTheme();
     const settings = useLedgerStore((s) => s.settings);
+    const companion = settings.chiikawaCompanion;
+    const activeCharacter =
+      isChiikawa && isMascotVisible(companion?.character) ? companion.character : null;
+    const showMascot = activeCharacter !== null;
     const exchangeRates = useLedgerStore((s) => s.exchangeRates);
     const baseCurrency = useLedgerStore((s) => s.baseCurrency);
     const aiChatMessages = useLedgerStore((s) => s.aiChatMessages);
@@ -80,7 +157,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
     const batchAddTransactions = useLedgerStore((s) => s.batchAddTransactions);
     const callAI = useLedgerStore((s) => s.callAI);
 
-    const [aiInput, setAiInput] = useState('');
+    const [hasComposerText, setHasComposerText] = useState(false);
     const [attachedImage, setAttachedImage] = useState<AttachedImage | null>(null);
     const [isCompressingImage, setIsCompressingImage] = useState(false);
     const [isAnalyzingAI, setIsAnalyzingAI] = useState(false);
@@ -93,16 +170,17 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
     const [isClearingChat, setIsClearingChat] = useState(false);
     const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
-    const displayedMessages = useMemo<AiChatMessage[]>(
-      () => (aiChatMessages.length > 0 ? aiChatMessages : [WELCOME_AI_MESSAGE]),
-      [aiChatMessages],
-    );
+    const displayedMessages = aiChatMessages;
 
+    const composerRef = useRef<AiComposerBarHandle | null>(null);
+    const attachedImageRef = useRef<AttachedImage | null>(null);
+    attachedImageRef.current = attachedImage;
     const isMountedRef = useRef(true);
     const isAnalyzingAIRef = useRef(false);
     const isPickingImageRef = useRef(false);
     const isCompressingImageRef = useRef(false);
     const isClearingChatRef = useRef(false);
+    const isClearChatDisabledRef = useRef(true);
     const imagePickSessionRef = useRef(0);
     const isActiveRef = useRef<boolean>(isActive);
     isActiveRef.current = isActive;
@@ -138,9 +216,16 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
         isStartingRecording ||
         isAnalyzingAI ||
         isCompressingImage ||
-        aiInput.trim() !== '' ||
+        hasComposerText ||
         attachedImage !== null,
-      [aiInput, attachedImage, isAnalyzingAI, isCompressingImage, isRecording, isStartingRecording],
+      [
+        attachedImage,
+        hasComposerText,
+        isAnalyzingAI,
+        isCompressingImage,
+        isRecording,
+        isStartingRecording,
+      ],
     );
 
     useEffect(() => {
@@ -167,12 +252,16 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
             '[QuickAdd/AiBookkeepChatView] CancelActiveWork - Aborted in-flight voice/image sessions',
           );
         },
+        requestClearChat: () => {
+          if (isClearChatDisabledRef.current) return;
+          setClearChatConfirmVisible(true);
+        },
       }),
       [clearRecordingTimer],
     );
 
     // Image picker handlers (resize + JPEG compress via mediaCompressor)
-    const handlePickImage = async (source: 'camera' | 'library') => {
+    const handlePickImage = useCallback(async (source: 'camera' | 'library') => {
       if (isAnalyzingAIRef.current || isCompressingImageRef.current || isPickingImageRef.current) {
         return;
       }
@@ -256,7 +345,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           setIsCompressingImage(false);
         }
       }
-    };
+    }, []);
 
     const handleRemoveAttachedImage = useCallback(() => {
       imagePickSessionRef.current += 1;
@@ -295,94 +384,99 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
       }, 100);
     }, []);
 
-    const handleSendAI = async (overrideText?: string) => {
-      if (
-        isAnalyzingAIRef.current ||
-        isAnalyzingAI ||
-        isCompressingImageRef.current ||
-        isCompressingImage
-      ) {
-        return;
-      }
-      const rawText = (overrideText ?? aiInput).trim();
-      const currentImage = attachedImage;
+    const handleSendAI = useCallback(
+      async (overrideText?: string, fromChip = false) => {
+        if (isAnalyzingAIRef.current || isCompressingImageRef.current) {
+          return;
+        }
+        const rawText = (overrideText ?? composerRef.current?.getText() ?? '').trim();
+        const currentImage = attachedImageRef.current;
 
-      if (!rawText && !currentImage) return;
+        if (!rawText && !currentImage) return;
 
-      isAnalyzingAIRef.current = true;
-      const promptText = rawText || '請辨識這張收據/發票的消費明細';
-      const userMsgId = `user-${Date.now()}`;
+        isAnalyzingAIRef.current = true;
+        const promptText = rawText || '請辨識這張收據/發票的消費明細';
+        const userMsgId = `user-${Date.now()}`;
 
-      const userBubble: AiChatMessage = {
-        id: userMsgId,
-        role: 'user',
-        text: promptText,
-        imageUri: currentImage?.uri,
-        createdAt: new Date().toISOString(),
-      };
-
-      setAiChatMessages((prev) => [...prev, userBubble]);
-      setErrorBanner(null);
-      setIsAnalyzingAI(true);
-      triggerHapticLight();
-      scrollToChatBottom();
-
-      console.log(
-        `[QuickAdd/handleSendAI] Request - TextLen:${promptText.length}, HasImage:${Boolean(currentImage)}`,
-      );
-
-      try {
-        const res = await callAI(
-          promptText,
-          currentImage?.base64 ?? null,
-          currentImage?.mimeType ?? null,
-        );
-        if (!isMountedRef.current) return;
-
-        const drafts = res.parsedTransactions || [];
-        const assistantMsg: AiChatMessage = {
-          id: `ai-${Date.now()}`,
-          role: 'assistant',
-          text: res.reply || '已為您解析以下明細：',
-          drafts,
-          savedIndices: [],
-          isFallback: res.isFallback,
-          fallbackReason: res.fallbackReason,
-          modelUsed: res.modelUsed,
+        const userBubble: AiChatMessage = {
+          id: userMsgId,
+          role: 'user',
+          text: promptText,
+          imageUri: currentImage?.uri,
           createdAt: new Date().toISOString(),
         };
 
+        setAiChatMessages((prev) => [...prev, userBubble]);
+        setErrorBanner(null);
+        setIsAnalyzingAI(true);
+        triggerHapticLight();
+        scrollToChatBottom();
+
         console.log(
-          `[QuickAdd/handleSendAI] Response - Drafts:${drafts.length}, Fallback:${Boolean(res.isFallback)}, Model:${res.modelUsed ?? 'none'}`,
+          `[QuickAdd/handleSendAI] Request - TextLen:${promptText.length}, HasImage:${Boolean(currentImage)}`,
         );
 
-        setAiChatMessages((prev) => [...prev, assistantMsg]);
-        if (!res.isFallback || drafts.length > 0) {
-          if (!overrideText) setAiInput('');
-          setAttachedImage(null);
-        }
-        scrollToChatBottom();
-      } catch (err) {
-        if (!isMountedRef.current) return;
-        const errMsg = err instanceof Error ? err.message : 'AI 解析發生錯誤';
-        console.warn('[QuickAdd/handleSendAI] Error -', errMsg);
-        setAiChatMessages((prev) => [
-          ...prev,
-          {
-            id: `err-${Date.now()}`,
+        try {
+          const res = await callAI(
+            promptText,
+            currentImage?.base64 ?? null,
+            currentImage?.mimeType ?? null,
+          );
+          if (!isMountedRef.current) return;
+
+          const drafts = res.parsedTransactions || [];
+          const assistantMsg: AiChatMessage = {
+            id: `ai-${Date.now()}`,
             role: 'assistant',
-            text: `解析失敗：${errMsg}。已保留您的輸入與圖片，可直接重試或改用「極速記帳」。`,
+            text: res.reply || '已為您解析以下明細：',
+            drafts,
+            savedIndices: [],
+            isFallback: res.isFallback,
+            fallbackReason: res.fallbackReason,
+            modelUsed: res.modelUsed,
             createdAt: new Date().toISOString(),
-          },
-        ]);
-        scrollToChatBottom();
-      } finally {
-        isAnalyzingAIRef.current = false;
-        if (isMountedRef.current) {
-          setIsAnalyzingAI(false);
+          };
+
+          console.log(
+            `[QuickAdd/handleSendAI] Response - Drafts:${drafts.length}, Fallback:${Boolean(res.isFallback)}, Model:${res.modelUsed ?? 'none'}`,
+          );
+
+          setAiChatMessages((prev) => [...prev, assistantMsg]);
+          if (!res.isFallback || drafts.length > 0) {
+            if (!fromChip) composerRef.current?.clear();
+            setAttachedImage(null);
+          }
+          scrollToChatBottom();
+        } catch (err) {
+          if (!isMountedRef.current) return;
+          const errMsg = err instanceof Error ? err.message : 'AI 解析發生錯誤';
+          console.warn('[QuickAdd/handleSendAI] Error -', errMsg);
+          setAiChatMessages((prev) => [
+            ...prev,
+            {
+              id: `err-${Date.now()}`,
+              role: 'assistant',
+              text: `解析失敗：${errMsg}。已保留您的輸入與圖片，可直接重試或改用「極速記帳」。`,
+              createdAt: new Date().toISOString(),
+            },
+          ]);
+          scrollToChatBottom();
+        } finally {
+          isAnalyzingAIRef.current = false;
+          if (isMountedRef.current) {
+            setIsAnalyzingAI(false);
+          }
         }
-      }
-    };
+      },
+      [callAI, scrollToChatBottom, setAiChatMessages],
+    );
+
+    const handleComposerSend = useCallback(
+      (text: string) => {
+        void handleSendAI(text, false);
+      },
+      [handleSendAI],
+    );
 
     const showVoiceAlert = useCallback((title: string, message: string) => {
       setErrorBanner(message);
@@ -634,81 +728,83 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
       };
     }, [clearRecordingTimer]);
 
-    const handleUpdateDraft = (msgId: string, draftIdx: number, updated: AIParsedDraft) => {
-      setAiChatMessages((prev) =>
-        prev.map((msg) => {
-          if (msg.id !== msgId || !msg.drafts) return msg;
-          const nextDrafts = [...msg.drafts];
-          nextDrafts[draftIdx] = updated;
-          return { ...msg, drafts: nextDrafts };
-        }),
-      );
-    };
+    const handleUpdateDraft = useCallback(
+      (msgId: string, draftIdx: number, updated: AIParsedDraft) => {
+        setAiChatMessages((prev) =>
+          prev.map((msg) => {
+            if (msg.id !== msgId || !msg.drafts) return msg;
+            const nextDrafts = [...msg.drafts];
+            nextDrafts[draftIdx] = updated;
+            return { ...msg, drafts: nextDrafts };
+          }),
+        );
+      },
+      [setAiChatMessages],
+    );
 
-    const handleConfirmSingleDraft = async (
-      msgId: string,
-      draftIdx: number,
-      draft: AIParsedDraft,
-    ) => {
-      const lockKey = `${msgId}:${draftIdx}`;
-      if (
-        submittingDraftKeysRef.current.has(lockKey) ||
-        batchSubmittingMsgIdsRef.current.has(msgId)
-      ) {
-        return;
-      }
-      const latestMsg = messagesRef.current.find((m) => m.id === msgId);
-      if (latestMsg?.savedIndices?.includes(draftIdx)) return;
-
-      if (!Number.isFinite(draft.amount) || draft.amount === 0) {
-        Alert.alert('金額無效', '請先點選「微調」輸入大於 0 的有效金額後再寫入。');
-        return;
-      }
-
-      submittingDraftKeysRef.current.add(lockKey);
-      setSubmittingDraftKeys((prev) => ({ ...prev, [lockKey]: true }));
-      console.log(
-        `[QuickAdd/handleConfirmSingleDraft] Write - Key:${lockKey}, Name:${draft.name}, Amt:${draft.amount}`,
-      );
-
-      try {
-        await addTransaction({
-          date: draft.date,
-          time: draft.time,
-          account: draft.account,
-          name: draft.name,
-          category: draft.category,
-          currency: draft.currency,
-          amount: draft.amount,
-          note: draft.note,
-        });
-
-        triggerHapticSuccess();
-        if (isMountedRef.current) {
-          setAiChatMessages((prev) =>
-            prev.map((msg) => {
-              if (msg.id !== msgId) return msg;
-              const prevSaved = msg.savedIndices || [];
-              if (prevSaved.includes(draftIdx)) return msg;
-              return { ...msg, savedIndices: [...prevSaved, draftIdx] };
-            }),
-          );
+    const handleConfirmSingleDraft = useCallback(
+      async (msgId: string, draftIdx: number, draft: AIParsedDraft) => {
+        const lockKey = `${msgId}:${draftIdx}`;
+        if (
+          submittingDraftKeysRef.current.has(lockKey) ||
+          batchSubmittingMsgIdsRef.current.has(msgId)
+        ) {
+          return;
         }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : '寫入失敗';
-        console.warn('[QuickAdd/handleConfirmSingleDraft] Error -', msg);
-        Alert.alert('寫入失敗', msg);
-      } finally {
-        submittingDraftKeysRef.current.delete(lockKey);
-        if (isMountedRef.current) {
-          setSubmittingDraftKeys((prev) => {
-            const next = { ...prev };
-            delete next[lockKey];
-            return next;
+        const latestMsg = messagesRef.current.find((m) => m.id === msgId);
+        if (latestMsg?.savedIndices?.includes(draftIdx)) return;
+
+        if (!Number.isFinite(draft.amount) || draft.amount === 0) {
+          Alert.alert('金額無效', '請先點選「微調」輸入大於 0 的有效金額後再寫入。');
+          return;
+        }
+
+        submittingDraftKeysRef.current.add(lockKey);
+        setSubmittingDraftKeys((prev) => ({ ...prev, [lockKey]: true }));
+        console.log(
+          `[QuickAdd/handleConfirmSingleDraft] Write - Key:${lockKey}, Name:${draft.name}, Amt:${draft.amount}`,
+        );
+
+        try {
+          await addTransaction({
+            date: draft.date,
+            time: draft.time,
+            account: draft.account,
+            name: draft.name,
+            category: draft.category,
+            currency: draft.currency,
+            amount: draft.amount,
+            note: draft.note,
           });
+
+          triggerHapticSuccess();
+          if (isMountedRef.current) {
+            setAiChatMessages((prev) =>
+              prev.map((msg) => {
+                if (msg.id !== msgId) return msg;
+                const prevSaved = msg.savedIndices || [];
+                if (prevSaved.includes(draftIdx)) return msg;
+                return { ...msg, savedIndices: [...prevSaved, draftIdx] };
+              }),
+            );
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '寫入失敗';
+          console.warn('[QuickAdd/handleConfirmSingleDraft] Error -', msg);
+          Alert.alert('寫入失敗', msg);
+        } finally {
+          submittingDraftKeysRef.current.delete(lockKey);
+          if (isMountedRef.current) {
+            setSubmittingDraftKeys((prev) => {
+              const next = { ...prev };
+              delete next[lockKey];
+              return next;
+            });
+          }
         }
-      }
-    };
+      },
+      [addTransaction, setAiChatMessages],
+    );
 
     const handleBatchConfirmMessage = async (msg: AiChatMessage) => {
       if (!msg.drafts || msg.drafts.length === 0) return;
@@ -799,81 +895,58 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
       isStartingRecording ||
       hasAnyDraftSubmitting;
 
+    isClearChatDisabledRef.current = isClearChatDisabled;
+
+    useEffect(() => {
+      onClearStateChange?.(!isClearChatDisabled);
+    }, [isClearChatDisabled, onClearStateChange]);
+
+    const showQuickPrompts = displayedMessages.length === 0;
+    const useSansLabels = isChiikawa || isFintech;
+
     return (
       <View style={styles.flex1}>
-        {/* Retained AI Chat Header + Clear Chat Action */}
-        <View
-          style={[
-            styles.aiRetentionBar,
-            { borderBottomColor: colors.border, backgroundColor: colors.surfaceElevated },
-          ]}
-        >
-          <Text
-            style={[styles.aiRetentionText, { color: colors.textSecondary }]}
-            numberOfLines={1}
-          >
-            {aiChatMessages.length > 0
-              ? `對話封存 · ${aiChatMessages.length} 則 · 關閉視窗不會遺失`
-              : '對話與草稿自動保留 · 關閉視窗不會遺失'}
-          </Text>
-          <SpringPressable
-            disabled={isClearChatDisabled}
-            pressedScale={0.94}
-            haptic="light"
-            accessibilityRole="button"
-            accessibilityLabel="清除對話"
-            onPress={() => setClearChatConfirmVisible(true)}
+        {/* Quick Example Prompt Chips (shown only when conversation is empty) */}
+        {showQuickPrompts ? (
+          <View
             style={[
-              styles.clearChatBtn,
-              {
-                backgroundColor: colors.expenseBg,
-                borderColor: colors.expense,
-                opacity: isClearChatDisabled ? 0.45 : 1,
-              },
+              styles.promptBar,
+              { borderBottomColor: colors.border, backgroundColor: colors.surface },
             ]}
           >
-            <Trash2 size={12} color={colors.expense} />
-            <Text style={[styles.clearChatBtnText, { color: colors.expense }]}>清除對話</Text>
-          </SpringPressable>
-        </View>
-
-        {/* Quick Example Prompt Chips */}
-        <View
-          style={[
-            styles.promptBar,
-            { borderBottomColor: colors.border, backgroundColor: colors.surface },
-          ]}
-        >
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.promptScroll}
-          >
-            {QUICK_AI_PROMPTS.map((prompt) => {
-              const promptDisabled =
-                isAnalyzingAI || isCompressingImage || isRecording || isStartingRecording;
-              return (
-                <SpringPressable
-                  key={prompt}
-                  disabled={promptDisabled}
-                  pressedScale={0.95}
-                  haptic="light"
-                  onPress={() => handleSendAI(prompt)}
-                  style={[
-                    styles.promptChip,
-                    {
-                      backgroundColor: colors.card,
-                      borderColor: colors.cardBorder,
-                      opacity: promptDisabled ? 0.5 : 1,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.promptChipText, { color: colors.text }]}>{prompt}</Text>
-                </SpringPressable>
-              );
-            })}
-          </ScrollView>
-        </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.promptScroll}
+            >
+              {QUICK_AI_PROMPTS.map((prompt) => {
+                const promptDisabled =
+                  isAnalyzingAI || isCompressingImage || isRecording || isStartingRecording;
+                return (
+                  <SpringPressable
+                    key={prompt}
+                    disabled={promptDisabled}
+                    pressedScale={0.95}
+                    haptic="light"
+                    onPress={() => handleSendAI(prompt, true)}
+                    style={[
+                      styles.promptChip,
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: colors.cardBorder,
+                        borderRadius: isChiikawa ? 999 : radius.sm,
+                        borderWidth,
+                        opacity: promptDisabled ? 0.5 : 1,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.promptChipText, { color: colors.text }]}>{prompt}</Text>
+                  </SpringPressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
 
         {/* Chat Stream */}
         <ScrollView
@@ -886,11 +959,161 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
             <View
               style={[
                 styles.banner,
-                { backgroundColor: colors.expenseBg, borderColor: colors.expense },
+                {
+                  backgroundColor: colors.expenseBg,
+                  borderColor: colors.expense,
+                  borderRadius: radius.sm,
+                  borderWidth,
+                },
               ]}
             >
               <AlertTriangle size={16} color={colors.expense} />
               <Text style={[styles.bannerText, { color: colors.expense }]}>{errorBanner}</Text>
+            </View>
+          ) : null}
+
+          {isChiikawa ? (
+            <View
+              style={[
+                styles.companionBanner,
+                {
+                  backgroundColor: colors.bubbleBg,
+                  borderColor: colors.bubbleBorder,
+                  borderRadius: radius.card,
+                  borderWidth,
+                },
+              ]}
+            >
+              {showMascot && activeCharacter ? (
+                <ChiikawaCharacterSprite
+                  character={activeCharacter}
+                  mood="happy"
+                  size={48}
+                  showOverlayBadge={false}
+                />
+              ) : (
+                <View
+                  style={[
+                    styles.companionFallbackBadge,
+                    {
+                      backgroundColor: colors.accentBg,
+                      borderColor: colors.accentGlow,
+                    },
+                  ]}
+                >
+                  <Sparkles size={20} color={colors.accent} />
+                </View>
+              )}
+              <View style={styles.flex1}>
+                <Text style={[styles.companionBannerTitle, { color: colors.text }]}>
+                  {showMascot && activeCharacter
+                    ? `${CHIIKAWA_CHARACTERS[activeCharacter].name} · 記帳小幫手`
+                    : '暖心 AI 記帳小幫手'}
+                </Text>
+                <Text style={[styles.companionBannerSub, { color: colors.textSecondary }]}>
+                  說一句話、拍收據或錄音，確認後還能收集星星喔！
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
+          {displayedMessages.length === 0 ? (
+            <View style={[styles.msgGroup, styles.msgGroupAI]}>
+              {isChiikawa ? (
+                <View style={styles.assistantRow}>
+                  {showMascot && activeCharacter ? (
+                    <ChiikawaCharacterSprite
+                      character={activeCharacter}
+                      mood="happy"
+                      size={34}
+                      showOverlayBadge={false}
+                    />
+                  ) : (
+                    <View
+                      style={[
+                        styles.assistantSparklesAvatar,
+                        {
+                          backgroundColor: colors.accentBg,
+                          borderColor: colors.accentGlow,
+                        },
+                      ]}
+                    >
+                      <Sparkles size={14} color={colors.accent} />
+                    </View>
+                  )}
+                  <View
+                    style={[
+                      styles.bubble,
+                      styles.assistantBubbleWarm,
+                      {
+                        backgroundColor: colors.bubbleBg,
+                        borderColor: colors.bubbleBorder,
+                        borderRadius: radius.lg,
+                        borderWidth,
+                      },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.aiBadge,
+                        {
+                          backgroundColor: colors.accentBg,
+                          borderColor: colors.accentGlow,
+                          borderRadius: 999,
+                        },
+                      ]}
+                    >
+                      <Sparkles size={11} color={colors.accent} />
+                      <Text
+                        style={[
+                          styles.aiBadgeText,
+                          styles.sansFont,
+                          { color: colors.accent },
+                        ]}
+                      >
+                        AI 智慧解析
+                      </Text>
+                    </View>
+                    <Text style={[styles.bubbleText, { color: colors.text }]}>
+                      {WELCOME_AI_MESSAGE.text}
+                    </Text>
+                  </View>
+                </View>
+              ) : (
+                <View
+                  style={[
+                    styles.bubble,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: isCyberpunk ? colors.accent : colors.border,
+                      borderRadius: radius.md,
+                      borderWidth,
+                    },
+                  ]}
+                >
+                  {showHudReticle ? <HudReticle variant="accent" /> : null}
+                  {isCyberpunk ? (
+                    <View
+                      style={[
+                        styles.aiBadge,
+                        {
+                          backgroundColor: colors.accentBg,
+                          borderColor: colors.accent,
+                          borderRadius: radius.sm,
+                        },
+                      ]}
+                    >
+                      <Sparkles size={11} color={colors.accent} />
+                      <Text style={[styles.aiBadgeText, { color: colors.accent }]}>
+                        AI 智慧解析
+                      </Text>
+                    </View>
+                  ) : null}
+                  <Text style={[styles.bubbleText, { color: colors.text }]}>
+                    {WELCOME_AI_MESSAGE.text}
+                  </Text>
+                </View>
+              )}
             </View>
           ) : null}
 
@@ -907,53 +1130,147 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
               msg.audioDurationSec !== undefined
                 ? `🎤 語音記帳 (${formatDuration(msg.audioDurationSec)})`
                 : msg.text;
+            const assistantMood = msg.isFallback
+              ? 'worried'
+              : drafts.length > 0
+                ? 'celebrate'
+                : 'happy';
 
             return (
               <View
                 key={msg.id}
                 style={[styles.msgGroup, isUser ? styles.msgGroupUser : styles.msgGroupAI]}
               >
-                <View
-                  style={[
-                    styles.bubble,
-                    isUser
-                      ? {
-                          backgroundColor: colors.primaryBg,
-                          borderColor: colors.primary,
-                        }
-                      : {
-                          backgroundColor: colors.card,
-                          borderColor: colors.accent,
-                        },
-                  ]}
-                >
-                  {!isUser ? <HudReticle variant="accent" /> : null}
-
-                  {!isUser ? (
+                {!isUser && isChiikawa ? (
+                  <View style={styles.assistantRow}>
+                    {showMascot && activeCharacter ? (
+                      <ChiikawaCharacterSprite
+                        character={activeCharacter}
+                        mood={assistantMood}
+                        size={34}
+                        showOverlayBadge={false}
+                      />
+                    ) : (
+                      <View
+                        style={[
+                          styles.assistantSparklesAvatar,
+                          {
+                            backgroundColor: colors.accentBg,
+                            borderColor: colors.accentGlow,
+                          },
+                        ]}
+                      >
+                        <Sparkles size={14} color={colors.accent} />
+                      </View>
+                    )}
                     <View
                       style={[
-                        styles.aiBadge,
+                        styles.bubble,
+                        styles.assistantBubbleWarm,
                         {
-                          backgroundColor: colors.accentBg,
-                          borderColor: colors.accent,
+                          backgroundColor: colors.bubbleBg,
+                          borderColor: colors.bubbleBorder,
+                          borderRadius: radius.lg,
+                          borderWidth,
                         },
                       ]}
                     >
-                      <Sparkles size={11} color={colors.accent} />
-                      <Text style={[styles.aiBadgeText, { color: colors.accent }]}>
-                        {drafts.length > 0 ? 'AI 智慧解析 · 解析完成' : 'AI 智慧解析'}
-                      </Text>
-                    </View>
-                  ) : null}
+                      <View
+                        style={[
+                          styles.aiBadge,
+                          {
+                            backgroundColor: colors.accentBg,
+                            borderColor: colors.accentGlow,
+                            borderRadius: 999,
+                          },
+                        ]}
+                      >
+                        <Sparkles size={11} color={colors.accent} />
+                        <Text
+                          style={[
+                            styles.aiBadgeText,
+                            styles.sansFont,
+                            { color: colors.accent },
+                          ]}
+                        >
+                          {drafts.length > 0 ? 'AI 智慧解析 · 解析完成' : 'AI 智慧解析'}
+                        </Text>
+                      </View>
 
-                  {msg.imageUri ? (
-                    <Image
-                      source={{ uri: msg.imageUri }}
-                      style={[styles.chatImage, { borderColor: colors.primary }]}
-                    />
-                  ) : null}
-                  <Text style={[styles.bubbleText, { color: colors.text }]}>{displayText}</Text>
-                </View>
+                      {msg.imageUri ? (
+                        <Image
+                          source={{ uri: msg.imageUri }}
+                          style={[
+                            styles.chatImage,
+                            { borderColor: colors.bubbleBorder, borderRadius: radius.md },
+                          ]}
+                        />
+                      ) : null}
+                      <Text style={[styles.bubbleText, { color: colors.text }]}>{displayText}</Text>
+                    </View>
+                  </View>
+                ) : (
+                  <View
+                    style={[
+                      styles.bubble,
+                      isUser
+                        ? {
+                            backgroundColor: colors.primaryBg,
+                            borderColor: isChiikawa
+                              ? colors.primaryGlow
+                              : isFintech
+                                ? colors.border
+                                : colors.primary,
+                            borderRadius: isChiikawa ? radius.lg : radius.md,
+                            borderWidth,
+                          }
+                        : {
+                            backgroundColor: colors.card,
+                            borderColor: isCyberpunk ? colors.accent : colors.border,
+                            borderRadius: radius.md,
+                            borderWidth,
+                          },
+                    ]}
+                  >
+                    {!isUser && showHudReticle ? <HudReticle variant="accent" /> : null}
+
+                    {!isUser && isCyberpunk ? (
+                      <View
+                        style={[
+                          styles.aiBadge,
+                          {
+                            backgroundColor: colors.accentBg,
+                            borderColor: colors.accent,
+                            borderRadius: radius.sm,
+                          },
+                        ]}
+                      >
+                        <Sparkles size={11} color={colors.accent} />
+                        <Text style={[styles.aiBadgeText, { color: colors.accent }]}>
+                          {drafts.length > 0 ? 'AI 智慧解析 · 解析完成' : 'AI 智慧解析'}
+                        </Text>
+                      </View>
+                    ) : null}
+
+                    {msg.imageUri ? (
+                      <Image
+                        source={{ uri: msg.imageUri }}
+                        style={[
+                          styles.chatImage,
+                          {
+                            borderColor: isChiikawa
+                              ? colors.primaryGlow
+                              : isFintech
+                                ? colors.border
+                                : colors.primary,
+                            borderRadius: radius.sm,
+                          },
+                        ]}
+                      />
+                    ) : null}
+                    <Text style={[styles.bubbleText, { color: colors.text }]}>{displayText}</Text>
+                  </View>
+                )}
 
                 {/* Parsed Draft Cards */}
                 {drafts.length > 0 ? (
@@ -965,10 +1282,11 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
                         Boolean(submittingDraftKeys[lockKey]) || isBatchSubmitting;
 
                       return (
-                        <AIDraftCard
+                        <DraftCardSlot
                           key={`${msg.id}-draft-${idx}`}
+                          msgId={msg.id}
+                          draftIdx={idx}
                           draft={draft}
-                          index={idx}
                           baseCurrency={baseCurrency}
                           exchangeRates={exchangeRates}
                           categories={settings.categories}
@@ -978,15 +1296,14 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
                           modelUsed={msg.modelUsed}
                           isSubmitting={isCardSubmitting}
                           isSaved={isSaved}
-                          onUpdateDraft={(updated) => handleUpdateDraft(msg.id, idx, updated)}
-                          onConfirm={(confirmedDraft) =>
-                            handleConfirmSingleDraft(msg.id, idx, confirmedDraft)
-                          }
+                          onUpdateDraftByKey={handleUpdateDraft}
+                          onConfirmByKey={handleConfirmSingleDraft}
                         />
                       );
                     })}
 
-                    {unsavedCount > 0 ? (
+                    {/* Batch confirm CTA only when >= 2 unsaved drafts remain */}
+                    {unsavedCount >= 2 ? (
                       <SpringPressable
                         disabled={isBatchSubmitting || hasAnySingleSubmitting}
                         pressedScale={0.96}
@@ -997,6 +1314,8 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
                           {
                             backgroundColor: colors.primary,
                             borderColor: colors.primary,
+                            borderRadius: radius.md,
+                            borderWidth,
                             opacity: isBatchSubmitting || hasAnySingleSubmitting ? 0.65 : 1,
                           },
                         ]}
@@ -1006,7 +1325,13 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
                         ) : (
                           <CheckCheck size={17} color={colors.onPrimary} />
                         )}
-                        <Text style={[styles.batchWriteText, { color: colors.onPrimary }]}>
+                        <Text
+                          style={[
+                            styles.batchWriteText,
+                            useSansLabels && styles.sansFont,
+                            { color: colors.onPrimary },
+                          ]}
+                        >
                           {isBatchSubmitting
                             ? '批次寫入中...'
                             : hasAnySingleSubmitting
@@ -1021,20 +1346,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
             );
           })}
 
-          {isAnalyzingAI ? (
-            <View
-              style={[
-                styles.analyzingBubble,
-                { backgroundColor: colors.accentBg, borderColor: colors.accent },
-              ]}
-            >
-              <HudReticle variant="accent" size={7} />
-              <ActivityIndicator size="small" color={colors.accent} />
-              <Text style={[styles.analyzingText, { color: colors.text }]}>
-                AI 智慧解析中...
-              </Text>
-            </View>
-          ) : null}
+          {isAnalyzingAI ? <AiSkeletonDraftCard /> : null}
         </ScrollView>
 
         {/* Compressing / Attached Image Preview */}
@@ -1048,13 +1360,24 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
             <View
               style={[
                 styles.attachmentLoadingBox,
-                { backgroundColor: colors.accentBg, borderColor: colors.accent },
+                {
+                  backgroundColor: colors.accentBg,
+                  borderColor: colors.accent,
+                  borderRadius: radius.sm,
+                  borderWidth,
+                },
               ]}
             >
               <ActivityIndicator size="small" color={colors.accent} />
             </View>
             <View style={styles.flex1}>
-              <Text style={[styles.attachmentTitle, { color: colors.text }]}>
+              <Text
+                style={[
+                  styles.attachmentTitle,
+                  useSansLabels && styles.sansFont,
+                  { color: colors.text },
+                ]}
+              >
                 正在壓縮收據照片...
               </Text>
               <Text style={[styles.attachmentSub, { color: colors.textMuted }]}>
@@ -1071,10 +1394,21 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           >
             <Image
               source={{ uri: attachedImage.uri }}
-              style={[styles.attachmentThumb, { borderColor: colors.accent }]}
+              style={[
+                styles.attachmentThumb,
+                { borderColor: colors.accent, borderRadius: radius.sm, borderWidth },
+              ]}
             />
             <View style={styles.flex1}>
-              <Text style={[styles.attachmentTitle, { color: colors.text }]}>已附加收據照片</Text>
+              <Text
+                style={[
+                  styles.attachmentTitle,
+                  useSansLabels && styles.sansFont,
+                  { color: colors.text },
+                ]}
+              >
+                已附加收據照片
+              </Text>
               <Text style={[styles.attachmentSub, { color: colors.textMuted }]}>
                 可直接按傳送讓 AI 辨識明細
               </Text>
@@ -1090,6 +1424,8 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
                 {
                   backgroundColor: colors.chipBg,
                   borderColor: colors.border,
+                  borderRadius: radius.sm,
+                  borderWidth,
                   opacity: isAnalyzingAI ? 0.5 : 1,
                 },
               ]}
@@ -1099,191 +1435,25 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           </View>
         ) : null}
 
-        {/* AI Composer Input Bar / Active Voice Recording Bar */}
-        {isRecording ? (
-          <View
-            style={[
-              styles.composerBar,
-              { backgroundColor: colors.surface, borderTopColor: colors.border },
-            ]}
-          >
-            <SpringPressable
-              pressedScale={0.92}
-              haptic="light"
-              onPress={handleCancelVoice}
-              accessibilityRole="button"
-              accessibilityLabel="取消錄音"
-              style={[
-                styles.voiceCancelBtn,
-                { backgroundColor: colors.chipBg, borderColor: colors.border },
-              ]}
-            >
-              <X size={18} color={colors.textSecondary} />
-            </SpringPressable>
-
-            <View
-              style={[
-                styles.recordingPill,
-                { backgroundColor: colors.inputBg, borderColor: colors.accent },
-              ]}
-            >
-              <Animated.View
-                style={[
-                  styles.recordingDot,
-                  { backgroundColor: colors.danger, opacity: pulseAnim },
-                ]}
-              />
-              <Text style={[styles.recordingLabel, { color: colors.text }]}>聆聽中...</Text>
-
-              <View style={styles.waveformRow}>
-                {waveAnims.map((anim, idx) => (
-                  <Animated.View
-                    key={`wave-${idx}`}
-                    style={[
-                      styles.waveBar,
-                      {
-                        backgroundColor: colors.accent,
-                        transform: [{ scaleY: anim }],
-                      },
-                    ]}
-                  />
-                ))}
-              </View>
-
-              <Text style={[styles.recordingTimer, { color: colors.primary }]}>
-                {formatDuration(recordingSeconds)}
-              </Text>
-            </View>
-
-            <SpringPressable
-              pressedScale={0.94}
-              haptic="light"
-              onPress={handleFinishVoice}
-              accessibilityRole="button"
-              accessibilityLabel="完成並送出語音"
-              style={[
-                styles.voiceSendBtn,
-                { backgroundColor: colors.primary, borderColor: colors.primary },
-              ]}
-            >
-              <Check size={16} color={colors.onPrimary} />
-              <Text style={[styles.voiceSendText, { color: colors.onPrimary }]}>送出</Text>
-            </SpringPressable>
-          </View>
-        ) : (
-          <View
-            style={[
-              styles.composerBar,
-              { backgroundColor: colors.surface, borderTopColor: colors.border },
-            ]}
-          >
-            <SpringPressable
-              disabled={isAnalyzingAI || isCompressingImage}
-              pressedScale={0.92}
-              haptic="light"
-              onPress={() => handlePickImage('camera')}
-              accessibilityRole="button"
-              accessibilityLabel="拍攝收據"
-              style={[
-                styles.mediaBtn,
-                {
-                  backgroundColor: colors.chipBg,
-                  borderColor: colors.border,
-                  opacity: isAnalyzingAI || isCompressingImage ? 0.5 : 1,
-                },
-              ]}
-            >
-              <Camera size={18} color={colors.textSecondary} />
-            </SpringPressable>
-
-            <SpringPressable
-              disabled={isAnalyzingAI || isCompressingImage}
-              pressedScale={0.92}
-              haptic="light"
-              onPress={() => handlePickImage('library')}
-              accessibilityRole="button"
-              accessibilityLabel="選擇相片"
-              style={[
-                styles.mediaBtn,
-                {
-                  backgroundColor: colors.chipBg,
-                  borderColor: colors.border,
-                  opacity: isAnalyzingAI || isCompressingImage ? 0.5 : 1,
-                },
-              ]}
-            >
-              <ImageIcon size={18} color={colors.textSecondary} />
-            </SpringPressable>
-
-            <TextInput
-              value={aiInput}
-              onChangeText={setAiInput}
-              editable={!isAnalyzingAI && !isCompressingImage}
-              placeholder="輸入消費描述，如：東京拉麵 1080 JPY 現金"
-              placeholderTextColor={colors.textMuted}
-              multiline
-              maxLength={500}
-              onSubmitEditing={() => handleSendAI()}
-              style={[
-                styles.aiTextInput,
-                {
-                  backgroundColor: colors.inputBg,
-                  borderColor: colors.border,
-                  color: colors.text,
-                },
-              ]}
-            />
-
-            {aiInput.trim() === '' && !attachedImage && !isCompressingImage ? (
-              <SpringPressable
-                disabled={isAnalyzingAI || isStartingRecording || isCompressingImage}
-                pressedScale={0.92}
-                haptic="light"
-                onPress={handleStartVoice}
-                accessibilityRole="button"
-                accessibilityLabel="語音記帳"
-                style={[
-                  styles.sendBtn,
-                  {
-                    backgroundColor: colors.primary,
-                    borderColor: colors.primary,
-                    opacity:
-                      isAnalyzingAI || isStartingRecording || isCompressingImage ? 0.45 : 1,
-                  },
-                ]}
-              >
-                {isAnalyzingAI || isStartingRecording ? (
-                  <ActivityIndicator size="small" color={colors.onPrimary} />
-                ) : (
-                  <Mic size={18} color={colors.onPrimary} />
-                )}
-              </SpringPressable>
-            ) : (
-              <SpringPressable
-                disabled={isAnalyzingAI || isCompressingImage}
-                pressedScale={0.92}
-                haptic="light"
-                onPress={() => handleSendAI()}
-                accessibilityRole="button"
-                accessibilityLabel="送出 AI 解析"
-                style={[
-                  styles.sendBtn,
-                  {
-                    backgroundColor: colors.primary,
-                    borderColor: colors.primary,
-                    opacity: isAnalyzingAI || isCompressingImage ? 0.45 : 1,
-                  },
-                ]}
-              >
-                {isAnalyzingAI || isCompressingImage ? (
-                  <ActivityIndicator size="small" color={colors.onPrimary} />
-                ) : (
-                  <Send size={17} color={colors.onPrimary} />
-                )}
-              </SpringPressable>
-            )}
-          </View>
-        )}
+        {/* Isolated Memoized AI Composer Bar / Voice Recording Bar */}
+        <AiComposerBar
+          ref={composerRef}
+          disabled={isClearingChat}
+          isAnalyzingAI={isAnalyzingAI}
+          isCompressingImage={isCompressingImage}
+          isStartingRecording={isStartingRecording}
+          hasAttachedImage={attachedImage !== null}
+          isRecording={isRecording}
+          recordingSeconds={recordingSeconds}
+          pulseAnim={pulseAnim}
+          waveAnims={waveAnims}
+          onDirtyChange={setHasComposerText}
+          onSend={handleComposerSend}
+          onPickImage={handlePickImage}
+          onStartVoice={handleStartVoice}
+          onCancelVoice={handleCancelVoice}
+          onFinishVoice={handleFinishVoice}
+        />
 
         {/* Clear AI Chat Confirmation Modal (cross-platform: iOS, Android, Web) */}
         <Modal
@@ -1304,14 +1474,28 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
               style={[
                 styles.modalCard,
                 {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.accent,
+                  backgroundColor: isChiikawa ? colors.modalBg : colors.surface,
+                  borderColor: isChiikawa
+                    ? colors.cardBorder
+                    : isFintech
+                      ? colors.border
+                      : colors.accent,
+                  borderRadius: radius.card,
+                  borderWidth,
                 },
               ]}
               onPress={(e) => e.stopPropagation()}
             >
-              <HudReticle variant="accent" />
-              <Text style={[styles.modalTitle, { color: colors.text }]}>清除 AI 對話紀錄？</Text>
+              {showHudReticle ? <HudReticle variant="accent" /> : null}
+              <Text
+                style={[
+                  styles.modalTitle,
+                  useSansLabels && styles.sansFont,
+                  { color: colors.text },
+                ]}
+              >
+                清除 AI 對話紀錄？
+              </Text>
               <Text style={[styles.modalMessage, { color: colors.textSecondary }]}>
                 確定要清除所有已保留的 AI 對話紀錄與未寫入的草稿嗎？已寫入帳本的交易不受影響。
               </Text>
@@ -1326,11 +1510,21 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
                     {
                       backgroundColor: colors.chipBg,
                       borderColor: colors.border,
+                      borderRadius: radius.md,
+                      borderWidth,
                       opacity: isClearingChat ? 0.5 : 1,
                     },
                   ]}
                 >
-                  <Text style={[styles.modalBtnText, { color: colors.textSecondary }]}>取消</Text>
+                  <Text
+                    style={[
+                      styles.modalBtnText,
+                      useSansLabels && styles.sansFont,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    取消
+                  </Text>
                 </SpringPressable>
                 <SpringPressable
                   disabled={isClearingChat}
@@ -1342,6 +1536,8 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
                     {
                       backgroundColor: colors.danger,
                       borderColor: colors.danger,
+                      borderRadius: radius.md,
+                      borderWidth,
                       opacity: isClearingChat ? 0.65 : 1,
                     },
                   ]}
@@ -1349,7 +1545,15 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
                   {isClearingChat ? (
                     <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : (
-                    <Text style={[styles.modalBtnText, { color: '#FFFFFF' }]}>確認清除</Text>
+                    <Text
+                      style={[
+                        styles.modalBtnText,
+                        useSansLabels && styles.sansFont,
+                        { color: '#FFFFFF' },
+                      ]}
+                    >
+                      確認清除
+                    </Text>
                   )}
                 </SpringPressable>
               </View>
@@ -1365,44 +1569,12 @@ const styles = StyleSheet.create({
   flex1: {
     flex: 1,
   },
-  aiRetentionBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-  },
-  aiRetentionText: {
-    flex: 1,
-    fontSize: 11,
-    fontWeight: '600',
-    fontFamily: MONO_FONT,
-    fontVariant: ['tabular-nums'],
-  },
-  clearChatBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
-  },
-  clearChatBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
-    fontFamily: MONO_FONT,
-  },
   banner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
   },
   bannerText: {
     flex: 1,
@@ -1420,8 +1592,6 @@ const styles = StyleSheet.create({
   promptChip: {
     paddingHorizontal: 12,
     paddingVertical: 7,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
   },
   promptChipText: {
     fontSize: 12,
@@ -1442,20 +1612,55 @@ const styles = StyleSheet.create({
   msgGroupAI: {
     alignItems: 'flex-start',
   },
+  companionBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  companionFallbackBadge: {
+    width: 42,
+    height: 42,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  companionBannerTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    marginBottom: 2,
+  },
+  companionBannerSub: {
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  assistantRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    maxWidth: '100%',
+  },
+  assistantSparklesAvatar: {
+    width: 30,
+    height: 30,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+  },
+  assistantBubbleWarm: {
+    flexShrink: 1,
+    maxWidth: '84%',
+  },
   bubble: {
     position: 'relative',
     maxWidth: '90%',
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 11,
     gap: 7,
-  },
-  userTag: {
-    fontSize: 10,
-    fontWeight: '700',
-    fontFamily: MONO_FONT,
-    letterSpacing: 0.4,
   },
   aiBadge: {
     alignSelf: 'flex-start',
@@ -1464,7 +1669,6 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 7,
     paddingVertical: 2,
-    borderRadius: 6,
     borderWidth: 1,
   },
   aiBadgeText: {
@@ -1479,7 +1683,6 @@ const styles = StyleSheet.create({
   chatImage: {
     width: 180,
     height: 120,
-    borderRadius: 6,
     borderWidth: 1,
     resizeMode: 'cover',
   },
@@ -1488,9 +1691,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   batchWriteBtn: {
-    height: 44,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1501,22 +1702,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     fontFamily: MONO_FONT,
     fontVariant: ['tabular-nums'],
-  },
-  analyzingBubble: {
-    position: 'relative',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    alignSelf: 'flex-start',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
-  },
-  analyzingText: {
-    fontSize: 12,
-    fontWeight: '700',
-    fontFamily: MONO_FONT,
   },
   attachmentBar: {
     flexDirection: 'row',
@@ -1529,14 +1714,10 @@ const styles = StyleSheet.create({
   attachmentThumb: {
     width: 44,
     height: 44,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
   },
   attachmentLoadingBox: {
     width: 44,
     height: 44,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1549,108 +1730,10 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   removeAttachmentBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  composerBar: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderTopWidth: 1,
-  },
-  mediaBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  aiTextInput: {
-    flex: 1,
-    minHeight: 40,
-    maxHeight: 96,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 14,
-  },
-  sendBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  voiceCancelBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  recordingPill: {
-    flex: 1,
-    height: 40,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    gap: 8,
-  },
-  recordingDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  recordingLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    fontFamily: MONO_FONT,
-  },
-  waveformRow: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-    height: 20,
-  },
-  waveBar: {
-    width: 3,
-    height: 16,
-    borderRadius: 2,
-  },
-  recordingTimer: {
-    fontSize: 13,
-    fontWeight: '700',
-    fontFamily: MONO_FONT,
-    fontVariant: ['tabular-nums'],
-  },
-  voiceSendBtn: {
-    height: 40,
-    paddingHorizontal: 14,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-  },
-  voiceSendText: {
-    fontSize: 12,
-    fontWeight: '800',
-    fontFamily: MONO_FONT,
   },
   modalBackdrop: {
     flex: 1,
@@ -1663,8 +1746,6 @@ const styles = StyleSheet.create({
     position: 'relative',
     width: '100%',
     maxWidth: 360,
-    borderRadius: HUD_RADIUS_LG,
-    borderWidth: 1,
     padding: 20,
   },
   modalTitle: {
@@ -1686,9 +1767,8 @@ const styles = StyleSheet.create({
   modalBtn: {
     paddingHorizontal: 16,
     paddingVertical: 10,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
     minWidth: 88,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1696,5 +1776,8 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     fontFamily: MONO_FONT,
+  },
+  sansFont: {
+    fontFamily: undefined,
   },
 });

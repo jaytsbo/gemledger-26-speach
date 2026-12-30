@@ -2,12 +2,11 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Tabs, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { BarChart3, Home, Plus, Settings, Wallet } from 'lucide-react-native';
+import { BarChart3, Home, Plus, Target, Wallet } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { HudReticle, MONO_FONT } from '@/components/ui/HudReticle';
 import { SpringPressable } from '@/components/ui/SpringPressable';
-import { HUD_RADIUS_LG } from '@/theme/colors';
 import { useAppTheme } from '@/theme/ThemeContext';
 
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
@@ -27,6 +26,12 @@ const TAB_META: Record<string, TabMeta> = {
       <Home size={20} color={color} strokeWidth={focused ? 2.4 : 1.9} />
     ),
   },
+  budget: {
+    label: '預算',
+    renderIcon: (color, focused) => (
+      <Target size={20} color={color} strokeWidth={focused ? 2.4 : 1.9} />
+    ),
+  },
   analytics: {
     label: '分析',
     renderIcon: (color, focused) => (
@@ -39,18 +44,21 @@ const TAB_META: Record<string, TabMeta> = {
       <Wallet size={20} color={color} strokeWidth={focused ? 2.4 : 1.9} />
     ),
   },
-  settings: {
-    label: '設定',
-    renderIcon: (color, focused) => (
-      <Settings size={20} color={color} strokeWidth={focused ? 2.4 : 1.9} />
-    ),
-  },
 };
 
 function FloatingTabBar({ state, navigation }: TabBarProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { colors, isDark } = useAppTheme();
+  const {
+    colors,
+    isDark,
+    isFintech,
+    isCyberpunk,
+    isChiikawa,
+    showHudReticle,
+    borderWidth,
+    radius,
+  } = useAppTheme();
 
   const fabScale = useRef(new Animated.Value(1)).current;
   const plusRotate = useRef(new Animated.Value(0)).current;
@@ -238,7 +246,7 @@ function FloatingTabBar({ state, navigation }: TabBarProps) {
     ],
   };
 
-  const orderedNames = ['index', 'analytics', 'wallet', 'settings'];
+  const orderedNames = ['index', 'budget', 'analytics', 'wallet'];
   const visibleRoutes = orderedNames
     .map((name) => state.routes.find((r) => r.name === name))
     .filter((r): r is (typeof state.routes)[number] => Boolean(r));
@@ -280,9 +288,10 @@ function FloatingTabBar({ state, navigation }: TabBarProps) {
         onPress={onPress}
         style={[
           styles.tabItem,
+          { borderRadius: radius.sm },
           isFocused && {
             backgroundColor: colors.primaryBg,
-            borderColor: colors.primaryGlow,
+            borderColor: isFintech ? 'transparent' : colors.primaryGlow,
           },
         ]}
       >
@@ -290,6 +299,7 @@ function FloatingTabBar({ state, navigation }: TabBarProps) {
         <Text
           style={[
             styles.tabLabel,
+            !isCyberpunk && styles.sansFont,
             {
               color: tint,
               fontWeight: isFocused ? '700' : '500',
@@ -319,12 +329,27 @@ function FloatingTabBar({ state, navigation }: TabBarProps) {
           {
             backgroundColor: colors.tabBarBg,
             borderColor: colors.tabBarBorder,
-            shadowColor: isDark ? colors.primary : colors.shadow,
-            shadowOpacity: isDark ? 0.22 : 0.12,
+            borderRadius: radius.tabBar,
+            borderWidth,
+            shadowColor: isCyberpunk && isDark ? colors.primary : colors.shadow,
+            shadowOffset: { width: 0, height: isFintech ? 6 : 10 },
+            shadowOpacity: isFintech
+              ? isDark
+                ? 0.3
+                : 0.08
+              : isChiikawa
+                ? isDark
+                  ? 0.34
+                  : 0.14
+                : isDark
+                  ? 0.28
+                  : 0.12,
+            shadowRadius: isFintech ? 16 : 20,
+            elevation: isFintech ? 6 : 12,
           },
         ]}
       >
-        <HudReticle variant="primary" inset={3} />
+        {showHudReticle ? <HudReticle variant="primary" inset={3} /> : null}
         <View style={styles.sideGroup}>{leftRoutes.map(renderTabButton)}</View>
 
         <View style={styles.fabSlot}>
@@ -334,8 +359,9 @@ function FloatingTabBar({ state, navigation }: TabBarProps) {
               style={[
                 styles.fabHalo,
                 {
-                  borderColor: colors.accent,
-                  backgroundColor: colors.accentBg,
+                  borderRadius: radius.fab + 4,
+                  borderColor: isFintech ? colors.primary : colors.accent,
+                  backgroundColor: isFintech ? colors.primaryBg : colors.accentBg,
                   opacity: haloOpacity,
                   transform: [{ scale: haloScale }],
                 },
@@ -355,8 +381,30 @@ function FloatingTabBar({ state, navigation }: TabBarProps) {
                   styles.fabButton,
                   {
                     backgroundColor: colors.primary,
-                    borderColor: isDark ? 'rgba(0, 240, 255, 0.72)' : '#FFFFFF',
-                    shadowColor: colors.primary,
+                    borderRadius: radius.fab,
+                    borderColor: isCyberpunk
+                      ? isDark
+                        ? 'rgba(0, 240, 255, 0.72)'
+                        : '#FFFFFF'
+                      : isChiikawa
+                        ? isDark
+                          ? '#382A22'
+                          : '#FFFFFF'
+                        : isDark
+                          ? colors.cardBorder
+                          : '#FFFFFF',
+                    shadowColor: isCyberpunk ? colors.primary : colors.shadow,
+                    shadowOpacity: isFintech
+                      ? isDark
+                        ? 0.36
+                        : 0.18
+                      : isChiikawa
+                        ? isDark
+                          ? 0.4
+                          : 0.24
+                        : 0.38,
+                    shadowRadius: isFintech ? 12 : 14,
+                    elevation: isFintech ? 8 : 10,
                   },
                 ]}
               >
@@ -365,8 +413,20 @@ function FloatingTabBar({ state, navigation }: TabBarProps) {
                     <Defs>
                       <LinearGradient id="fabHudGrad" x1="0%" y1="0%" x2="100%" y2="100%">
                         <Stop offset="0%" stopColor={colors.primary} />
-                        <Stop offset="58%" stopColor={isDark ? '#22D3EE' : '#0284C7'} />
-                        <Stop offset="100%" stopColor={colors.accent} />
+                        <Stop
+                          offset="58%"
+                          stopColor={
+                            isCyberpunk
+                              ? isDark
+                                ? '#22D3EE'
+                                : '#0284C7'
+                              : colors.fabGradMid
+                          }
+                        />
+                        <Stop
+                          offset="100%"
+                          stopColor={isFintech ? colors.primaryDark : colors.accent}
+                        />
                       </LinearGradient>
                     </Defs>
                     <Rect x="0" y="0" width="100%" height="100%" fill="url(#fabHudGrad)" />
@@ -395,9 +455,9 @@ export default function TabsLayout() {
       }}
     >
       <Tabs.Screen name="index" options={{ title: '首頁總覽' }} />
+      <Tabs.Screen name="budget" options={{ title: '月度預算' }} />
       <Tabs.Screen name="analytics" options={{ title: '統計分析' }} />
       <Tabs.Screen name="wallet" options={{ title: '帳戶錢包' }} />
-      <Tabs.Screen name="settings" options={{ title: '系統設定' }} />
     </Tabs>
   );
 }
@@ -417,8 +477,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderRadius: HUD_RADIUS_LG,
-    borderWidth: 1,
     paddingHorizontal: 8,
     paddingVertical: 8,
     shadowOffset: { width: 0, height: 10 },
@@ -434,10 +492,11 @@ const styles = StyleSheet.create({
   },
   tabItem: {
     flex: 1,
+    minHeight: 44,
+    minWidth: 44,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 6,
-    borderRadius: 6,
     borderWidth: 1,
     borderColor: 'transparent',
     gap: 3,
@@ -446,6 +505,9 @@ const styles = StyleSheet.create({
     fontFamily: MONO_FONT,
     fontSize: 10,
     letterSpacing: 0.2,
+  },
+  sansFont: {
+    fontFamily: undefined,
   },
   fabSlot: {
     width: 68,
@@ -463,13 +525,11 @@ const styles = StyleSheet.create({
     position: 'absolute',
     width: 64,
     height: 64,
-    borderRadius: 12,
     borderWidth: 2,
   },
   fabButton: {
     width: 54,
     height: 54,
-    borderRadius: 10,
     borderWidth: 1.5,
     overflow: 'hidden',
     alignItems: 'center',

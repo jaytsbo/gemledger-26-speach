@@ -16,8 +16,6 @@ import { HudReticle, MONO_FONT } from '@/components/ui/HudReticle';
 import { SpringPressable } from '@/components/ui/SpringPressable';
 import { useLedgerStore } from '@/store/useLedgerStore';
 import {
-  HUD_RADIUS,
-  HUD_RADIUS_LG,
   HUD_RETICLE_SIZE,
   getAccountMeta,
   getCategoryMeta,
@@ -45,7 +43,17 @@ function TransactionCardImpl({
   showDate = false,
 }: TransactionCardProps) {
   const router = useRouter();
-  const { colors, isDark } = useAppTheme();
+  const {
+    colors,
+    isDark,
+    preset,
+    isFintech,
+    isCyberpunk,
+    isChiikawa,
+    showHudReticle,
+    borderWidth,
+    radius,
+  } = useAppTheme();
   const deleteTransaction = useLedgerStore((s) => s.deleteTransaction);
 
   const [confirmVisible, setConfirmVisible] = useState(false);
@@ -53,7 +61,7 @@ function TransactionCardImpl({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const isDeletingRef = useRef(false);
 
-  const catMeta = getCategoryMeta(transaction.category);
+  const catMeta = getCategoryMeta(transaction.category, preset);
   const accMeta = getAccountMeta(transaction.account);
 
   const txCurrency = (transaction.currency || 'TWD').toUpperCase();
@@ -144,9 +152,11 @@ function TransactionCardImpl({
     }
   };
 
-  const violetBorderColor = isDark
-    ? 'rgba(139, 92, 246, 0.45)'
-    : 'rgba(109, 40, 217, 0.35)';
+  const cardBorderColor = isCyberpunk
+    ? isDark
+      ? 'rgba(139, 92, 246, 0.45)'
+      : 'rgba(109, 40, 217, 0.35)'
+    : colors.cardBorder;
 
   return (
     <>
@@ -158,49 +168,68 @@ function TransactionCardImpl({
           styles.card,
           {
             backgroundColor: colors.card,
-            borderColor: violetBorderColor,
-            shadowColor: colors.accent,
-            shadowOpacity: isDark ? 0.25 : 0.08,
-            shadowRadius: 12,
-            shadowOffset: { width: 0, height: 4 },
-            elevation: isDark ? 4 : 2,
+            borderColor: cardBorderColor,
+            borderRadius: radius.card,
+            borderWidth,
+            shadowColor: isCyberpunk ? colors.accent : colors.shadow,
+            shadowOpacity: isFintech
+              ? isDark
+                ? 0.2
+                : 0.04
+              : isChiikawa
+                ? isDark
+                  ? 0.3
+                  : 0.1
+                : isDark
+                  ? 0.25
+                  : 0.08,
+            shadowRadius: isFintech ? 6 : isChiikawa ? 14 : 12,
+            shadowOffset: { width: 0, height: isFintech ? 2 : isChiikawa ? 5 : 4 },
+            elevation: isFintech ? (isDark ? 2 : 1) : isChiikawa ? (isDark ? 4 : 3) : isDark ? 4 : 2,
           },
         ]}
         accessibilityRole="button"
         accessibilityLabel={`${transaction.name} ${formattedOrig}`}
       >
-        {/* Subtle Nebula Violet Tint Overlay + Left Glowing Core Bar */}
-        <View
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              backgroundColor: isDark
-                ? 'rgba(139, 92, 246, 0.05)'
-                : 'rgba(109, 40, 217, 0.03)',
-            },
-          ]}
-          pointerEvents="none"
-        />
-        <View
-          pointerEvents="none"
-          style={[
-            styles.leftAccentBar,
-            {
-              backgroundColor: colors.accent,
-              opacity: isDark ? 0.72 : 0.55,
-            },
-          ]}
-        />
+        {/* Subtle tint overlay + Left accent bar (Cyberpunk only) */}
+        {isCyberpunk ? (
+          <>
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  backgroundColor: isDark
+                    ? 'rgba(139, 92, 246, 0.05)'
+                    : 'rgba(109, 40, 217, 0.03)',
+                },
+              ]}
+              pointerEvents="none"
+            />
+            <View
+              pointerEvents="none"
+              style={[
+                styles.leftAccentBar,
+                {
+                  backgroundColor: colors.accent,
+                  opacity: isDark ? 0.72 : 0.55,
+                },
+              ]}
+            />
+          </>
+        ) : null}
 
-        <HudReticle variant="accent" size={HUD_RETICLE_SIZE} />
+        {showHudReticle ? <HudReticle variant="accent" size={HUD_RETICLE_SIZE} /> : null}
 
-        {/* Left: Category tactical square badge */}
+        {/* Left: Category badge */}
         <View
           style={[
             styles.iconBadge,
             {
               backgroundColor: catMeta.bgColor,
-              borderColor: withAlphaBorder(catMeta.color, '55'),
+              borderColor: isFintech
+                ? 'transparent'
+                : withAlphaBorder(catMeta.color, isChiikawa ? '40' : '55'),
+              borderRadius: radius.sm,
             },
           ]}
         >
@@ -218,17 +247,42 @@ function TransactionCardImpl({
               styles.accountPill,
               {
                 backgroundColor: accMeta.bgColor,
-                borderColor: withAlphaBorder(accMeta.color, '4D'),
+                borderColor: isFintech
+                  ? withAlphaBorder(accMeta.color, '33')
+                  : withAlphaBorder(accMeta.color, '4D'),
+                borderRadius: isChiikawa ? 999 : radius.sm,
               },
             ]}
           >
-            <View style={[styles.accountDot, { backgroundColor: accMeta.color }]} />
-            <Text style={[styles.accountText, { color: accMeta.color }]} numberOfLines={1}>
+            <View
+              style={[
+                styles.accountDot,
+                {
+                  backgroundColor: accMeta.color,
+                  borderRadius: isCyberpunk ? 1 : 3,
+                },
+              ]}
+            />
+            <Text
+              style={[
+                styles.accountText,
+                !isCyberpunk && styles.sansFont,
+                { color: accMeta.color },
+              ]}
+              numberOfLines={1}
+            >
               {transaction.account}
             </Text>
           </View>
 
-          <Text style={[styles.metaText, { color: colors.textMuted }]} numberOfLines={1}>
+          <Text
+            style={[
+              styles.metaText,
+              !isCyberpunk && styles.sansFont,
+              { color: colors.textMuted },
+            ]}
+            numberOfLines={1}
+          >
             {showDate ? `${transaction.date} ` : ''}
             {transaction.time || ''}
             {transaction.category ? ` · ${transaction.category}` : ''}
@@ -244,11 +298,25 @@ function TransactionCardImpl({
         {/* Right: Amounts + Delete Action */}
         <View style={styles.rightCol}>
           <View style={styles.amountBlock}>
-            <Text style={[styles.primaryAmount, { color: amountColor }]} numberOfLines={1}>
+            <Text
+              style={[
+                styles.primaryAmount,
+                !isCyberpunk && styles.sansFont,
+                { color: amountColor },
+              ]}
+              numberOfLines={1}
+            >
               {formattedOrig}
             </Text>
             {!isSameCurrency && (
-              <Text style={[styles.convertedAmount, { color: colors.textMuted }]} numberOfLines={1}>
+              <Text
+                style={[
+                  styles.convertedAmount,
+                  !isCyberpunk && styles.sansFont,
+                  { color: colors.textMuted },
+                ]}
+                numberOfLines={1}
+              >
                 {formattedConverted}
               </Text>
             )}
@@ -256,12 +324,15 @@ function TransactionCardImpl({
 
           <Pressable
             onPress={handleRequestDelete}
-            hitSlop={8}
+            hitSlop={10}
             style={({ pressed }) => [
               styles.deleteBtn,
               {
                 backgroundColor: colors.expenseBg,
-                borderColor: withAlphaBorder(colors.expense, '4D'),
+                borderColor: isFintech
+                  ? 'transparent'
+                  : withAlphaBorder(colors.expense, isChiikawa ? '40' : '4D'),
+                borderRadius: radius.sm,
               },
               pressed && { opacity: 0.7 },
             ]}
@@ -289,14 +360,27 @@ function TransactionCardImpl({
               style={[
                 styles.modalCard,
                 {
-                  backgroundColor: colors.surface,
-                  borderColor: withAlphaBorder(colors.danger, '80'),
+                  backgroundColor: isCyberpunk ? colors.surface : colors.modalBg,
+                  borderColor: withAlphaBorder(
+                    colors.danger,
+                    isCyberpunk ? '80' : isChiikawa ? '55' : '40',
+                  ),
+                  borderRadius: radius.card,
+                  borderWidth,
                 },
               ]}
               onPress={(e) => e.stopPropagation()}
             >
-              <HudReticle color={colors.danger} size={HUD_RETICLE_SIZE} />
-              <Text style={[styles.modalTitle, { color: colors.text }]}>刪除交易紀錄？</Text>
+              {showHudReticle ? <HudReticle color={colors.danger} size={HUD_RETICLE_SIZE} /> : null}
+              <Text
+                style={[
+                  styles.modalTitle,
+                  !isCyberpunk && styles.sansFont,
+                  { color: colors.text },
+                ]}
+              >
+                刪除交易紀錄？
+              </Text>
               <Text style={[styles.modalMessage, { color: colors.textSecondary }]}>
                 確定要刪除「{transaction.name || transaction.category}」({formattedOrig}) 嗎？此動作無法復原。
               </Text>
@@ -305,10 +389,20 @@ function TransactionCardImpl({
                 <View
                   style={[
                     styles.deleteErrorBox,
-                    { backgroundColor: colors.expenseBg, borderColor: colors.expense },
+                    {
+                      backgroundColor: colors.expenseBg,
+                      borderColor: colors.expense,
+                      borderRadius: radius.sm,
+                    },
                   ]}
                 >
-                  <Text style={[styles.deleteErrorText, { color: colors.expense }]}>
+                  <Text
+                    style={[
+                      styles.deleteErrorText,
+                      !isCyberpunk && styles.sansFont,
+                      { color: colors.expense },
+                    ]}
+                  >
                     {deleteError}
                   </Text>
                 </View>
@@ -318,31 +412,53 @@ function TransactionCardImpl({
                 <Pressable
                   onPress={() => setConfirmVisible(false)}
                   disabled={isDeleting}
+                  accessibilityRole="button"
+                  accessibilityLabel="取消刪除"
                   style={[
                     styles.modalBtn,
                     {
                       backgroundColor: colors.chipBg,
                       borderColor: colors.border,
+                      borderRadius: radius.sm,
                     },
                   ]}
                 >
-                  <Text style={[styles.modalBtnText, { color: colors.textSecondary }]}>取消</Text>
+                  <Text
+                    style={[
+                      styles.modalBtnText,
+                      !isCyberpunk && styles.sansFont,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    取消
+                  </Text>
                 </Pressable>
                 <Pressable
                   onPress={handleConfirmDelete}
                   disabled={isDeleting}
+                  accessibilityRole="button"
+                  accessibilityLabel="確認刪除"
                   style={[
                     styles.modalBtn,
                     {
                       backgroundColor: colors.danger,
                       borderColor: colors.danger,
+                      borderRadius: radius.sm,
                     },
                   ]}
                 >
                   {isDeleting ? (
                     <ActivityIndicator size="small" color="#FFFFFF" />
                   ) : (
-                    <Text style={[styles.modalBtnText, { color: '#FFFFFF' }]}>確認刪除</Text>
+                    <Text
+                      style={[
+                        styles.modalBtnText,
+                        !isCyberpunk && styles.sansFont,
+                        { color: '#FFFFFF' },
+                      ]}
+                    >
+                      確認刪除
+                    </Text>
                   )}
                 </Pressable>
               </View>
@@ -400,8 +516,6 @@ const styles = StyleSheet.create({
     position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
     overflow: 'hidden',
     paddingHorizontal: 13,
     paddingVertical: 12,
@@ -419,7 +533,6 @@ const styles = StyleSheet.create({
   iconBadge: {
     width: 40,
     height: 40,
-    borderRadius: 6,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -440,7 +553,6 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 6,
     paddingVertical: 2,
-    borderRadius: 4,
     borderWidth: 1,
     maxWidth: '100%',
   },
@@ -489,7 +601,6 @@ const styles = StyleSheet.create({
   deleteBtn: {
     width: 30,
     height: 30,
-    borderRadius: 6,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -505,8 +616,6 @@ const styles = StyleSheet.create({
     position: 'relative',
     width: '100%',
     maxWidth: 360,
-    borderRadius: HUD_RADIUS_LG,
-    borderWidth: 1,
     padding: 20,
   },
   modalTitle: {
@@ -524,7 +633,6 @@ const styles = StyleSheet.create({
     marginTop: 12,
     paddingHorizontal: 10,
     paddingVertical: 8,
-    borderRadius: 6,
     borderWidth: 1,
   },
   deleteErrorText: {
@@ -541,9 +649,9 @@ const styles = StyleSheet.create({
   modalBtn: {
     paddingHorizontal: 14,
     paddingVertical: 10,
-    borderRadius: HUD_RADIUS,
     borderWidth: 1,
     minWidth: 88,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -551,5 +659,8 @@ const styles = StyleSheet.create({
     fontFamily: MONO_FONT,
     fontSize: 13,
     fontWeight: '700',
+  },
+  sansFont: {
+    fontFamily: undefined,
   },
 });

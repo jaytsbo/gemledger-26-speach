@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { BudgetAlertToast } from '@/components/budget/BudgetAlertToast';
 import { useLedgerStore } from '@/store/useLedgerStore';
 import { ThemeProvider, useAppTheme } from '@/theme/ThemeContext';
 
@@ -34,7 +35,15 @@ function RootNavigator() {
             animation: 'slide_from_bottom',
           }}
         />
+        <Stack.Screen
+          name="settings"
+          options={{
+            headerShown: false,
+            animation: 'slide_from_right',
+          }}
+        />
       </Stack>
+      <BudgetAlertToast />
     </>
   );
 }

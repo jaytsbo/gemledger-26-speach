@@ -9,24 +9,52 @@ import React, {
 } from 'react';
 import { useColorScheme } from 'react-native';
 import { useLedgerStore } from '../store/useLedgerStore';
-import { DARK_COLORS, LIGHT_COLORS, ThemeColors, ThemeMode } from './colors';
+import type { ThemePreset } from '../types/ledger';
+import {
+  FINTECH_DARK_COLORS,
+  FINTECH_RADIUS,
+  getThemeColors,
+  getThemeRadius,
+  ThemeColors,
+  ThemeMode,
+  ThemeRadius,
+} from './colors';
 
 const THEME_STORAGE_KEY = 'GEMLEDGER_THEME_MODE';
+const THEME_PRESET_STORAGE_KEY = 'GEMLEDGER_THEME_PRESET';
 
 export interface ThemeContextValue {
   mode: ThemeMode;
+  preset: ThemePreset;
   isDark: boolean;
+  isFintech: boolean;
+  isCyberpunk: boolean;
+  isChiikawa: boolean;
+  showHudReticle: boolean;
+  borderWidth: number;
   colors: ThemeColors;
+  radius: ThemeRadius;
   setMode: (mode: ThemeMode) => void;
+  setPreset: (preset: ThemePreset) => void;
   toggleTheme: () => void;
+  togglePreset: () => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
   mode: 'dark',
+  preset: 'fintech',
   isDark: true,
-  colors: DARK_COLORS,
+  isFintech: true,
+  isCyberpunk: false,
+  isChiikawa: false,
+  showHudReticle: false,
+  borderWidth: 1,
+  colors: FINTECH_DARK_COLORS,
+  radius: FINTECH_RADIUS,
   setMode: () => {},
+  setPreset: () => {},
   toggleTheme: () => {},
+  togglePreset: () => {},
 });
 
 function readStoredThemeMode(): ThemeMode | null {
@@ -53,18 +81,54 @@ function writeStoredThemeMode(mode: ThemeMode): void {
   }
 }
 
+function isValidThemePreset(val: unknown): val is ThemePreset {
+  return val === 'fintech' || val === 'cyberpunk' || val === 'chiikawa';
+}
+
+function readStoredThemePreset(): ThemePreset | null {
+  try {
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis && globalThis.localStorage) {
+      const val = globalThis.localStorage.getItem(THEME_PRESET_STORAGE_KEY);
+      if (isValidThemePreset(val)) {
+        return val;
+      }
+    }
+  } catch {
+    // Ignore storage read errors on restricted environments
+  }
+  return null;
+}
+
+function writeStoredThemePreset(preset: ThemePreset): void {
+  try {
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis && globalThis.localStorage) {
+      globalThis.localStorage.setItem(THEME_PRESET_STORAGE_KEY, preset);
+    }
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
   const storeThemeMode = useLedgerStore((s) => s.settings.themeMode);
+  const storeThemePreset = useLedgerStore((s) => s.settings.themePreset);
   const storeInitialized = useLedgerStore((s) => s.initialized);
   const [mode, setModeState] = useState<ThemeMode>('dark');
+  const [preset, setPresetState] = useState<ThemePreset>('fintech');
   const pendingThemeRef = useRef<ThemeMode | null>(null);
+  const pendingPresetRef = useRef<ThemePreset | null>(null);
 
   useEffect(() => {
     const saved = readStoredThemeMode();
     if (saved) {
       console.log(`[ThemeContext/init] RestoreWeb - Mode:${saved}`);
       setModeState(saved);
+    }
+    const savedPreset = readStoredThemePreset();
+    if (savedPreset) {
+      console.log(`[ThemeContext/init] RestoreWeb - Preset:${savedPreset}`);
+      setPresetState(savedPreset);
     }
   }, []);
 
@@ -80,13 +144,31 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [storeThemeMode]);
 
   useEffect(() => {
-    if (!storeInitialized || !pendingThemeRef.current) return;
-    const pendingMode = pendingThemeRef.current;
-    pendingThemeRef.current = null;
-    console.log(`[ThemeContext/flushPending] Persist - Mode:${pendingMode}`);
+    if (pendingPresetRef.current) return;
+    if (!readStoredThemePreset() && isValidThemePreset(storeThemePreset)) {
+      console.log(`[ThemeContext/syncStore] Sync - Preset:${storeThemePreset}`);
+      setPresetState(storeThemePreset);
+    }
+  }, [storeThemePreset]);
+
+  useEffect(() => {
+    if (!storeInitialized) return;
+    const patch: { themeMode?: ThemeMode; themePreset?: ThemePreset } = {};
+    if (pendingThemeRef.current) {
+      patch.themeMode = pendingThemeRef.current;
+      pendingThemeRef.current = null;
+    }
+    if (pendingPresetRef.current) {
+      patch.themePreset = pendingPresetRef.current;
+      pendingPresetRef.current = null;
+    }
+    if (!patch.themeMode && !patch.themePreset) return;
+    console.log(
+      `[ThemeContext/flushPending] Persist - Mode:${patch.themeMode ?? 'keep'}, Preset:${patch.themePreset ?? 'keep'}`,
+    );
     useLedgerStore
       .getState()
-      .updateSettings({ themeMode: pendingMode })
+      .updateSettings(patch)
       .catch(() => {});
   }, [storeInitialized]);
 
@@ -106,26 +188,78 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {});
   }, []);
 
+  const setPreset = useCallback((nextPreset: ThemePreset) => {
+    console.log(`[ThemeContext/setPreset] Update - Preset:${nextPreset}`);
+    setPresetState(nextPreset);
+    writeStoredThemePreset(nextPreset);
+    const store = useLedgerStore.getState();
+    if (!store.initialized) {
+      pendingPresetRef.current = nextPreset;
+      console.log(
+        `[ThemeContext/setPreset] Deferred - Waiting for store initialization, Preset:${nextPreset}`,
+      );
+      return;
+    }
+    pendingPresetRef.current = null;
+    store
+      .updateSettings({ themePreset: nextPreset })
+      .catch(() => {});
+  }, []);
+
   const isDark = useMemo(() => {
     if (mode === 'dark') return true;
     if (mode === 'light') return false;
     return systemScheme === 'dark';
   }, [mode, systemScheme]);
 
+  const isFintech = preset === 'fintech';
+  const isCyberpunk = preset === 'cyberpunk';
+  const isChiikawa = preset === 'chiikawa';
+  const showHudReticle = isCyberpunk;
+  const borderWidth = isChiikawa ? 1.5 : 1;
+
   const toggleTheme = useCallback(() => {
     const next: ThemeMode = isDark ? 'light' : 'dark';
     setMode(next);
   }, [isDark, setMode]);
 
+  const togglePreset = useCallback(() => {
+    const next: ThemePreset =
+      preset === 'fintech' ? 'cyberpunk' : preset === 'cyberpunk' ? 'chiikawa' : 'fintech';
+    setPreset(next);
+  }, [preset, setPreset]);
+
   const value = useMemo<ThemeContextValue>(
     () => ({
       mode,
+      preset,
       isDark,
-      colors: isDark ? DARK_COLORS : LIGHT_COLORS,
+      isFintech,
+      isCyberpunk,
+      isChiikawa,
+      showHudReticle,
+      borderWidth,
+      colors: getThemeColors(preset, isDark),
+      radius: getThemeRadius(preset),
       setMode,
+      setPreset,
       toggleTheme,
+      togglePreset,
     }),
-    [mode, isDark, setMode, toggleTheme],
+    [
+      mode,
+      preset,
+      isDark,
+      isFintech,
+      isCyberpunk,
+      isChiikawa,
+      showHudReticle,
+      borderWidth,
+      setMode,
+      setPreset,
+      toggleTheme,
+      togglePreset,
+    ],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

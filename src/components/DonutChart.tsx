@@ -77,7 +77,7 @@ export function DonutChart({
   size = 224,
   strokeWidth = 26,
 }: DonutChartProps) {
-  const { colors } = useAppTheme();
+  const { colors, isChiikawa } = useAppTheme();
   const isScreenActive = useScreenActive();
   const useNative = Platform.OS !== 'web';
 
@@ -86,7 +86,7 @@ export function DonutChart({
   const sliceEntryAnim = useRef(new Animated.Value(0.88)).current;
 
   useEffect(() => {
-    if (!isScreenActive) {
+    if (isChiikawa || !isScreenActive) {
       outerSpinAnim.stopAnimation();
       innerSpinAnim.stopAnimation();
       return;
@@ -119,7 +119,7 @@ export function DonutChart({
       outerLoop.stop();
       innerLoop.stop();
     };
-  }, [isScreenActive, outerSpinAnim, innerSpinAnim, useNative]);
+  }, [isChiikawa, isScreenActive, outerSpinAnim, innerSpinAnim, useNative]);
 
   useEffect(() => {
     sliceEntryAnim.setValue(0.88);
@@ -256,49 +256,69 @@ export function DonutChart({
       onPress={handleRingPress}
       style={[styles.container, { width: size, height: size }]}
     >
-      {/* Outer rotating radar telemetry ring (0deg -> 360deg) */}
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          { transform: [{ rotate: outerRotate }] },
-        ]}
-      >
-        <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-          <Circle
-            cx={center}
-            cy={center}
-            r={outerTelemetryRadius}
-            fill="none"
-            stroke={colors.accent}
-            strokeWidth={1.25}
-            strokeDasharray="6,4"
-            opacity={0.55}
-          />
-        </Svg>
-      </Animated.View>
+      {isChiikawa ? (
+        /* Static storybook dotted warm inner ring */
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+            <Circle
+              cx={center}
+              cy={center}
+              r={innerTelemetryRadius}
+              fill="none"
+              stroke={colors.cardBorder}
+              strokeWidth={1.5}
+              strokeDasharray="3 5"
+              opacity={0.9}
+            />
+          </Svg>
+        </View>
+      ) : (
+        <>
+          {/* Outer rotating radar telemetry ring (0deg -> 360deg) */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              { transform: [{ rotate: outerRotate }] },
+            ]}
+          >
+            <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+              <Circle
+                cx={center}
+                cy={center}
+                r={outerTelemetryRadius}
+                fill="none"
+                stroke={colors.accent}
+                strokeWidth={1.25}
+                strokeDasharray="6,4"
+                opacity={0.55}
+              />
+            </Svg>
+          </Animated.View>
 
-      {/* Inner counter-rotating radar telemetry ring (360deg -> 0deg) */}
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          { transform: [{ rotate: innerRotate }] },
-        ]}
-      >
-        <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-          <Circle
-            cx={center}
-            cy={center}
-            r={innerTelemetryRadius}
-            fill="none"
-            stroke={colors.primary}
-            strokeWidth={1.2}
-            strokeDasharray="6,4"
-            opacity={0.45}
-          />
-        </Svg>
-      </Animated.View>
+          {/* Inner counter-rotating radar telemetry ring (360deg -> 0deg) */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              { transform: [{ rotate: innerRotate }] },
+            ]}
+          >
+            <Svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
+              <Circle
+                cx={center}
+                cy={center}
+                r={innerTelemetryRadius}
+                fill="none"
+                stroke={colors.primary}
+                strokeWidth={1.2}
+                strokeDasharray="6,4"
+                opacity={0.45}
+              />
+            </Svg>
+          </Animated.View>
+        </>
+      )}
 
       {/* Animated Donut Slices & Track */}
       <Animated.View
@@ -343,14 +363,20 @@ export function DonutChart({
                 );
               }
 
+              const capAngleDeg = (activeStroke / 2 / activeRadius) * (180 / Math.PI);
+              const canUseRoundCap =
+                isChiikawa && endAngle - startAngle > capAngleDeg * 2 + 1;
+              const drawStart = canUseRoundCap ? startAngle + capAngleDeg : startAngle;
+              const drawEnd = canUseRoundCap ? endAngle - capAngleDeg : endAngle;
+
               return (
                 <Path
                   key={item.key}
-                  d={describeArc(center, center, activeRadius, startAngle, endAngle)}
+                  d={describeArc(center, center, activeRadius, drawStart, drawEnd)}
                   fill="none"
                   stroke={item.color}
                   strokeWidth={activeStroke}
-                  strokeLinecap="butt"
+                  strokeLinecap={canUseRoundCap ? 'round' : 'butt'}
                   strokeOpacity={isDimmed ? 0.28 : 1}
                 />
               );
@@ -381,10 +407,22 @@ export function DonutChart({
         {selectedItem ? (
           <>
             <View style={styles.selectedTitleRow}>
-              <View style={[styles.colorDot, { backgroundColor: selectedItem.color }]} />
+              <View
+                style={[
+                  styles.colorDot,
+                  {
+                    backgroundColor: selectedItem.color,
+                    borderRadius: isChiikawa ? 4 : 1.5,
+                  },
+                ]}
+              />
               <Text
                 numberOfLines={1}
-                style={[styles.centerLabel, { color: colors.textSecondary }]}
+                style={[
+                  styles.centerLabel,
+                  isChiikawa && styles.sansFont,
+                  { color: colors.textSecondary },
+                ]}
               >
                 {formatCenterLabel(selectedItem.key)}
               </Text>
@@ -392,11 +430,21 @@ export function DonutChart({
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
-              style={[styles.centerValue, { color: selectedAmountColor ?? colors.text }]}
+              style={[
+                styles.centerValue,
+                isChiikawa && styles.sansFont,
+                { color: selectedAmountColor ?? colors.text },
+              ]}
             >
               {formatMoney(selectedItem.amount, baseCurrency)}
             </Text>
-            <Text style={[styles.centerSub, { color: selectedItem.color }]}>
+            <Text
+              style={[
+                styles.centerSub,
+                isChiikawa && styles.sansFont,
+                { color: selectedItem.color },
+              ]}
+            >
               {(Number.isFinite(selectedItem.percentage) ? selectedItem.percentage : 0).toFixed(1)}% · {selectedItem.count} 筆
             </Text>
           </>
@@ -406,6 +454,7 @@ export function DonutChart({
               numberOfLines={1}
               style={[
                 styles.centerLabel,
+                isChiikawa && styles.sansFont,
                 { color: positiveData.length > 0 ? colors.primary : colors.textMuted },
               ]}
             >
@@ -414,11 +463,21 @@ export function DonutChart({
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
-              style={[styles.centerValue, { color: colors.text }]}
+              style={[
+                styles.centerValue,
+                isChiikawa && styles.sansFont,
+                { color: colors.text },
+              ]}
             >
               {formatMoney(totalAmount, baseCurrency)}
             </Text>
-            <Text style={[styles.centerSub, { color: colors.textMuted }]}>
+            <Text
+              style={[
+                styles.centerSub,
+                isChiikawa && styles.sansFont,
+                { color: colors.textMuted },
+              ]}
+            >
               {positiveData.length > 0
                 ? `${positiveData.length} ${unitLabel} · 點擊篩選`
                 : '切換區間檢視'}
@@ -476,5 +535,8 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     marginTop: 3,
     textAlign: 'center',
+  },
+  sansFont: {
+    fontFamily: undefined,
   },
 });

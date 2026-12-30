@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import {
   Animated,
   Easing,
@@ -40,6 +40,7 @@ import { TrendBarChart } from '../../src/components/TrendBarChart';
 import { AnimatedMoneyText } from '../../src/components/ui/AnimatedMoneyText';
 import { CyberNeuralBackground } from '../../src/components/ui/CyberNeuralBackground';
 import { HudReticle, MONO_FONT } from '../../src/components/ui/HudReticle';
+import { SettingsGearButton } from '../../src/components/ui/SettingsGearButton';
 import { SpringPressable } from '../../src/components/ui/SpringPressable';
 import { SpringSegmentedControl } from '../../src/components/ui/SpringSegmentedControl';
 import { useScreenActive } from '../../src/hooks/useScreenActive';
@@ -52,8 +53,10 @@ import {
 } from '../../src/theme/colors';
 import { useAppTheme } from '../../src/theme/ThemeContext';
 import {
+  AnalyticsTimeMode,
   BreakdownDimension,
   FlowType,
+  buildAnalyticsDrilldownFilter,
   computeFlowBreakdown,
   computeKPIStats,
   computeTrendStats,
@@ -63,7 +66,7 @@ import {
 import { formatMoney } from '../../src/utils/currency';
 import { getLocalDateOffset } from '../../src/utils/dateTime';
 
-type TimeMode = 'all' | 'year' | 'month' | 'day';
+const DOUBLE_TAP_DELAY_MS = 300;
 
 type SelectedBreakdown = {
   flow: FlowType;
@@ -82,7 +85,7 @@ const BREAKDOWN_TITLES: Record<FlowType, Record<BreakdownDimension, string>> = {
   },
 };
 
-const TIME_TABS: { key: TimeMode; label: string }[] = [
+const TIME_TABS: { key: AnalyticsTimeMode; label: string }[] = [
   { key: 'all', label: '全部' },
   { key: 'year', label: '年' },
   { key: 'month', label: '月' },
@@ -90,8 +93,9 @@ const TIME_TABS: { key: TimeMode; label: string }[] = [
 ];
 
 export default function AnalyticsScreen() {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { colors, isDark } = useAppTheme();
+  const { colors, isDark, isChiikawa, preset, radius } = useAppTheme();
   const { width: windowWidth } = useWindowDimensions();
   const containerWidth = Math.max(windowWidth - 32, 280);
   const chartSlideWidth = Math.max(containerWidth - 32, 248);
@@ -100,6 +104,7 @@ export default function AnalyticsScreen() {
   const settings = useLedgerStore((s) => s.settings);
   const exchangeRates = useLedgerStore((s) => s.exchangeRates);
   const baseCurrency = useLedgerStore((s) => s.baseCurrency);
+  const setFilter = useLedgerStore((s) => s.setFilter);
 
   const [todayStr, setTodayStr] = useState(() => getLocalDateOffset(0));
   const [yesterdayStr, setYesterdayStr] = useState(() => getLocalDateOffset(-1));
@@ -117,10 +122,10 @@ export default function AnalyticsScreen() {
   const currentMonth = todayStr.slice(5, 7);
   const currentYearMonth = todayStr.slice(0, 7);
 
-  const [timeMode, setTimeMode] = useState<TimeMode>('month');
+  const [timeMode, setTimeMode] = useState<AnalyticsTimeMode>('month');
   const [selectedTimeValue, setSelectedTimeValue] = useState<string>(() => getLocalDateOffset(0).slice(0, 7));
   const [timeModalOpen, setTimeModalOpen] = useState(false);
-  const [pickerTimeTab, setPickerTimeTab] = useState<TimeMode>('month');
+  const [pickerTimeTab, setPickerTimeTab] = useState<AnalyticsTimeMode>('month');
 
   const [flow, setFlow] = useState<FlowType>('expense');
   const [dimension, setDimension] = useState<BreakdownDimension>('category');
@@ -128,6 +133,7 @@ export default function AnalyticsScreen() {
   const [activeSlide, setActiveSlide] = useState(0);
   const carouselRef = useRef<ScrollView>(null);
   const scrollSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTapRef = useRef<{ dimension: BreakdownDimension; key: string; time: number } | null>(null);
 
   useEffect(() => {
     return () => {
@@ -197,7 +203,7 @@ export default function AnalyticsScreen() {
     [scopedTransactions, baseCurrency, exchangeRates],
   );
 
-  const breakdownStats = useMemo(
+  const rawBreakdownStats = useMemo(
     () =>
       computeFlowBreakdown(
         scopedTransactions,
@@ -209,13 +215,24 @@ export default function AnalyticsScreen() {
     [scopedTransactions, flow, dimension, baseCurrency, exchangeRates],
   );
 
+  const breakdownStats = useMemo(() => {
+    if (dimension !== 'category' || !isChiikawa) {
+      return rawBreakdownStats;
+    }
+    return rawBreakdownStats.map((item) => ({
+      ...item,
+      color: getCategoryMeta(item.key, preset).color,
+    }));
+  }, [rawBreakdownStats, dimension, isChiikawa, preset]);
+
   const isScreenActive = useScreenActive();
   const orbOpacityAnim = useRef(new Animated.Value(0.35)).current;
   const rankingBarAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    if (!isScreenActive) {
+    if (!isScreenActive || isChiikawa) {
       orbOpacityAnim.stopAnimation();
+      orbOpacityAnim.setValue(0.35);
       return;
     }
     const useNative = Platform.OS !== 'web';
@@ -240,7 +257,7 @@ export default function AnalyticsScreen() {
     return () => {
       loop.stop();
     };
-  }, [isScreenActive, orbOpacityAnim]);
+  }, [isScreenActive, isChiikawa, orbOpacityAnim]);
 
   useEffect(() => {
     const useNative = Platform.OS !== 'web';
@@ -376,6 +393,7 @@ export default function AnalyticsScreen() {
       Haptics.selectionAsync().catch(() => {});
     }
     console.log(`[AnalyticsScreen/selectTime] Update - Mode:${pickerTimeTab}, Value:${value}`);
+    lastTapRef.current = null;
     setTimeMode(pickerTimeTab);
     setSelectedTimeValue(value);
     setSelectedSlice(null);
@@ -384,12 +402,14 @@ export default function AnalyticsScreen() {
 
   const handleChangeFlow = useCallback((nextFlow: FlowType) => {
     console.log(`[AnalyticsScreen/switchFlow] Update - Flow:${nextFlow}`);
+    lastTapRef.current = null;
     setFlow(nextFlow);
     setSelectedSlice(null);
   }, []);
 
   const handleChangeDimension = useCallback((nextDim: BreakdownDimension) => {
     console.log(`[AnalyticsScreen/switchDimension] Update - Dimension:${nextDim}`);
+    lastTapRef.current = null;
     setDimension(nextDim);
     setSelectedSlice(null);
   }, []);
@@ -406,6 +426,40 @@ export default function AnalyticsScreen() {
       setSelectedSlice({ flow, dimension, key });
     },
     [flow, dimension],
+  );
+
+  const handlePressRankingRow = useCallback(
+    (key: string, isSelected: boolean) => {
+      const now = Date.now();
+      const prevTap = lastTapRef.current;
+      if (
+        prevTap &&
+        prevTap.dimension === dimension &&
+        prevTap.key === key &&
+        now - prevTap.time <= DOUBLE_TAP_DELAY_MS
+      ) {
+        lastTapRef.current = null;
+        if (Platform.OS !== 'web') {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        }
+        const nextFilter = buildAnalyticsDrilldownFilter({
+          timeMode,
+          selectedTimeValue,
+          flow,
+          dimension,
+          key,
+        });
+        console.log(
+          `[AnalyticsScreen/drilldown] DoubleTap - Flow:${flow}, Dim:${dimension}, Key:${key}, Time:${timeMode}:${selectedTimeValue}`,
+        );
+        setFilter(nextFilter);
+        router.navigate('/(tabs)');
+        return;
+      }
+      lastTapRef.current = { dimension, key, time: now };
+      handleToggleSlice(isSelected ? null : key);
+    },
+    [dimension, timeMode, selectedTimeValue, flow, setFilter, router, handleToggleSlice],
   );
 
   const handleJumpToSlide = (slideIndex: number) => {
@@ -438,8 +492,9 @@ export default function AnalyticsScreen() {
                   backgroundColor: colors.primary,
                   shadowColor: colors.primary,
                   shadowOffset: { width: 0, height: 0 },
-                  shadowOpacity: isDark ? 0.65 : 0.3,
+                  shadowOpacity: isChiikawa ? 0 : (isDark ? 0.65 : 0.3),
                   shadowRadius: 8,
+                  borderRadius: isChiikawa ? 3 : 2,
                 },
               ]}
             />
@@ -448,33 +503,38 @@ export default function AnalyticsScreen() {
             </Text>
           </View>
 
-          <Pressable
-            onPress={handleOpenTimeModal}
-            style={[
-              styles.timeFilterPill,
-              {
-                backgroundColor:
-                  timeMode !== 'all' ? colors.primaryBg : colors.surfaceElevated,
-                borderColor:
-                  timeMode !== 'all' ? colors.primary : colors.cardBorder,
-              },
-            ]}
-          >
-            <Calendar
-              size={14}
-              color={timeMode !== 'all' ? colors.primary : colors.textSecondary}
-            />
-            <Text
+          <View style={styles.headerActions}>
+            <Pressable
+              onPress={handleOpenTimeModal}
               style={[
-                styles.timeFilterPillText,
+                styles.timeFilterPill,
                 {
-                  color: timeMode !== 'all' ? colors.primary : colors.textSecondary,
+                  backgroundColor:
+                    timeMode !== 'all' ? colors.primaryBg : colors.surfaceElevated,
+                  borderColor:
+                    timeMode !== 'all' ? colors.primary : colors.cardBorder,
+                  borderRadius: isChiikawa ? 999 : HUD_RADIUS,
+                  borderWidth: isChiikawa ? 1.5 : 1,
                 },
               ]}
             >
-              {timePillLabel}
-            </Text>
-          </Pressable>
+              <Calendar
+                size={14}
+                color={timeMode !== 'all' ? colors.primary : colors.textSecondary}
+              />
+              <Text
+                style={[
+                  styles.timeFilterPillText,
+                  {
+                    color: timeMode !== 'all' ? colors.primary : colors.textSecondary,
+                  },
+                ]}
+              >
+                {timePillLabel}
+              </Text>
+            </Pressable>
+            <SettingsGearButton />
+          </View>
         </View>
 
         {/* Net Cashflow + Income/Expense Summary Card (Upper Electric Cyan Core) */}
@@ -483,42 +543,59 @@ export default function AnalyticsScreen() {
             styles.card,
             {
               backgroundColor: colors.card,
-              borderColor: isDark ? 'rgba(0, 240, 255, 0.48)' : colors.primary,
-              shadowColor: colors.primary,
-              shadowOffset: { width: 0, height: 0 },
-              shadowOpacity: isDark ? 0.28 : 0.1,
-              shadowRadius: 16,
-              elevation: 5,
+              borderRadius: radius.card,
+              borderWidth: isChiikawa ? 1.5 : 1,
+              borderColor: isChiikawa
+                ? colors.cardBorder
+                : (isDark ? 'rgba(0, 240, 255, 0.48)' : colors.primary),
+              shadowColor: isChiikawa ? colors.shadow : colors.primary,
+              shadowOffset: { width: 0, height: isChiikawa ? 6 : 0 },
+              shadowOpacity: isChiikawa
+                ? (isDark ? 0.28 : 0.09)
+                : (isDark ? 0.28 : 0.1),
+              shadowRadius: isChiikawa ? 14 : 16,
+              elevation: isChiikawa ? 3 : 5,
             },
           ]}
         >
-          {/* Clipped Diagonal Cyan-to-Violet Wash + Breathing Radial Cyan Orb + 2px Top Cyan Accent Strip */}
-          <View style={[StyleSheet.absoluteFill, styles.cardBgClip]} pointerEvents="none">
+          {/* Clipped Wash + Subtle Orb */}
+          <View
+            style={[
+              StyleSheet.absoluteFill,
+              styles.cardBgClip,
+              { borderRadius: radius.card },
+            ]}
+            pointerEvents="none"
+          >
             <Svg width="100%" height="100%" preserveAspectRatio="none">
               <Defs>
                 <LinearGradient id="analyticsCyanVioletWash" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <Stop offset="0%" stopColor={colors.primary} stopOpacity={isDark ? 0.14 : 0.08} />
-                  <Stop offset="58%" stopColor={colors.accent} stopOpacity={isDark ? 0.08 : 0.04} />
+                  <Stop offset="0%" stopColor={colors.primary} stopOpacity={isChiikawa ? 0.07 : (isDark ? 0.14 : 0.08)} />
+                  <Stop offset="58%" stopColor={colors.accent} stopOpacity={isChiikawa ? 0.04 : (isDark ? 0.08 : 0.04)} />
                   <Stop offset="100%" stopColor={colors.accent} stopOpacity={0} />
                 </LinearGradient>
               </Defs>
               <Rect x="0" y="0" width="100%" height="100%" fill="url(#analyticsCyanVioletWash)" />
             </Svg>
-            <Animated.View
-              pointerEvents="none"
-              style={[StyleSheet.absoluteFill, { opacity: orbOpacityAnim }]}
-            >
-              <Svg width="100%" height="100%" preserveAspectRatio="none">
-                <Defs>
-                  <RadialGradient id="analyticsCyanOrb" cx="50%" cy="50%" r="50%">
-                    <Stop offset="0%" stopColor={colors.primary} stopOpacity={isDark ? 0.24 : 0.14} />
-                    <Stop offset="100%" stopColor={colors.primary} stopOpacity={0} />
-                  </RadialGradient>
-                </Defs>
-                <Circle cx="88%" cy="22%" r="105" fill="url(#analyticsCyanOrb)" />
-              </Svg>
-            </Animated.View>
-            <View style={[styles.topAccentStrip, { backgroundColor: colors.primary }]} />
+            {!isChiikawa ? (
+              <Animated.View
+                pointerEvents="none"
+                style={[StyleSheet.absoluteFill, { opacity: orbOpacityAnim }]}
+              >
+                <Svg width="100%" height="100%" preserveAspectRatio="none">
+                  <Defs>
+                    <RadialGradient id="analyticsCyanOrb" cx="50%" cy="50%" r="50%">
+                      <Stop offset="0%" stopColor={colors.primary} stopOpacity={isDark ? 0.24 : 0.14} />
+                      <Stop offset="100%" stopColor={colors.primary} stopOpacity={0} />
+                    </RadialGradient>
+                  </Defs>
+                  <Circle cx="88%" cy="22%" r="105" fill="url(#analyticsCyanOrb)" />
+                </Svg>
+              </Animated.View>
+            ) : null}
+            {!isChiikawa ? (
+              <View style={[styles.topAccentStrip, { backgroundColor: colors.primary }]} />
+            ) : null}
           </View>
 
           <HudReticle variant="primary" />
@@ -552,6 +629,7 @@ export default function AnalyticsScreen() {
                     kpi.netCashflow >= 0
                       ? `${colors.income}55`
                       : `${colors.expense}55`,
+                  borderRadius: isChiikawa ? 14 : HUD_RADIUS,
                 },
               ]}
             >
@@ -570,6 +648,7 @@ export default function AnalyticsScreen() {
                 {
                   backgroundColor: colors.incomeBg,
                   borderColor: `${colors.income}45`,
+                  borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
                 },
               ]}
             >
@@ -591,6 +670,7 @@ export default function AnalyticsScreen() {
                 {
                   backgroundColor: colors.expenseBg,
                   borderColor: `${colors.expense}45`,
+                  borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
                 },
               ]}
             >
@@ -615,27 +695,50 @@ export default function AnalyticsScreen() {
             styles.card,
             {
               backgroundColor: colors.card,
-              borderColor: isDark ? 'rgba(139, 92, 246, 0.50)' : colors.accent,
-              shadowColor: colors.accent,
-              shadowOffset: { width: 0, height: 0 },
-              shadowOpacity: isDark ? 0.28 : 0.1,
-              shadowRadius: 16,
-              elevation: 4,
+              borderRadius: radius.card,
+              borderWidth: isChiikawa ? 1.5 : 1,
+              borderColor: isChiikawa
+                ? colors.cardBorder
+                : (isDark ? 'rgba(139, 92, 246, 0.50)' : colors.accent),
+              shadowColor: isChiikawa ? colors.shadow : colors.accent,
+              shadowOffset: { width: 0, height: isChiikawa ? 6 : 0 },
+              shadowOpacity: isChiikawa
+                ? (isDark ? 0.28 : 0.09)
+                : (isDark ? 0.28 : 0.1),
+              shadowRadius: isChiikawa ? 14 : 16,
+              elevation: isChiikawa ? 3 : 4,
             },
           ]}
         >
-          {/* Clipped Nebula Violet Top-Right Radial Glow & 2px Top Violet Accent Strip */}
-          <View style={[StyleSheet.absoluteFill, styles.cardBgClip]} pointerEvents="none">
+          {/* Clipped Radial Glow */}
+          <View
+            style={[
+              StyleSheet.absoluteFill,
+              styles.cardBgClip,
+              { borderRadius: radius.card },
+            ]}
+            pointerEvents="none"
+          >
             <Svg width="100%" height="100%" preserveAspectRatio="none">
               <Defs>
                 <RadialGradient id="analyticsBreakdownVioletGlow" cx="50%" cy="50%" r="50%">
-                  <Stop offset="0%" stopColor="#8B5CF6" stopOpacity={0.15} />
-                  <Stop offset="100%" stopColor="#8B5CF6" stopOpacity={0} />
+                  <Stop
+                    offset="0%"
+                    stopColor={isChiikawa ? colors.accent : '#8B5CF6'}
+                    stopOpacity={isChiikawa ? 0.08 : 0.15}
+                  />
+                  <Stop
+                    offset="100%"
+                    stopColor={isChiikawa ? colors.accent : '#8B5CF6'}
+                    stopOpacity={0}
+                  />
                 </RadialGradient>
               </Defs>
               <Circle cx="90%" cy="14%" r="125" fill="url(#analyticsBreakdownVioletGlow)" />
             </Svg>
-            <View style={[styles.topAccentStrip, { backgroundColor: colors.accent }]} />
+            {!isChiikawa ? (
+              <View style={[styles.topAccentStrip, { backgroundColor: colors.accent }]} />
+            ) : null}
           </View>
 
           <HudReticle variant="accent" />
@@ -658,6 +761,7 @@ export default function AnalyticsScreen() {
                     {
                       backgroundColor: colors.primaryBg,
                       borderColor: colors.primary,
+                      borderRadius: isChiikawa ? 999 : HUD_RADIUS,
                     },
                   ]}
                 >
@@ -675,6 +779,7 @@ export default function AnalyticsScreen() {
                   {
                     backgroundColor: colors.surfaceElevated,
                     borderColor: colors.cardBorder,
+                    borderRadius: isChiikawa ? 999 : HUD_RADIUS,
                   },
                 ]}
               >
@@ -792,8 +897,8 @@ export default function AnalyticsScreen() {
               ]}
             >
               {selectedSlice
-                ? `焦點：${selectedSlice.key}（兩頁同步）`
-                : '左右滑動切換圖表 · 下方列表常駐聯動'}
+                ? `焦點：${selectedSlice.key}（雙擊查看明細）`
+                : '左右滑動切換圖表 · 雙擊下方項目查看明細'}
             </Text>
             <View style={styles.paginationDotsRow}>
               {[0, 1].map((idx) => {
@@ -834,7 +939,7 @@ export default function AnalyticsScreen() {
                 const isDimmed = Boolean(activeSelectedKey) && !isSelected;
                 const badgeBg =
                   dimension === 'category'
-                    ? getCategoryMeta(item.key).bgColor
+                    ? getCategoryMeta(item.key, preset).bgColor
                     : getAccountMeta(item.key).bgColor;
                 const resolvedAccountIcon =
                   dimension === 'account'
@@ -846,7 +951,8 @@ export default function AnalyticsScreen() {
                     key={`${dimension}-${item.key}`}
                     pressedScale={0.98}
                     haptic="selection"
-                    onPress={() => handleToggleSlice(isSelected ? null : item.key)}
+                    onPress={() => handlePressRankingRow(item.key, isSelected)}
+                    accessibilityHint="單擊切換圖表焦點，連按兩下跳轉至主畫面查看明細"
                     style={[
                       styles.rankingRow,
                       {
@@ -854,6 +960,8 @@ export default function AnalyticsScreen() {
                           ? colors.surfaceElevated
                           : colors.surface,
                         borderColor: isSelected ? item.color : colors.cardBorder,
+                        borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
+                        borderWidth: isChiikawa ? 1.5 : 1,
                         opacity: isDimmed ? 0.48 : 1,
                       },
                     ]}
@@ -869,6 +977,7 @@ export default function AnalyticsScreen() {
                             {
                               backgroundColor: badgeBg,
                               borderColor: `${item.color}45`,
+                              borderRadius: isChiikawa ? 12 : HUD_RADIUS,
                             },
                           ]}
                         >
@@ -901,6 +1010,7 @@ export default function AnalyticsScreen() {
                             {
                               backgroundColor: `${item.color}1F`,
                               borderColor: `${item.color}55`,
+                              borderRadius: isChiikawa ? 999 : 4,
                             },
                           ]}
                         >
@@ -914,7 +1024,10 @@ export default function AnalyticsScreen() {
                     <View
                       style={[
                         styles.catBarTrack,
-                        { backgroundColor: colors.surfaceElevated },
+                        {
+                          backgroundColor: colors.surfaceElevated,
+                          borderRadius: isChiikawa ? 999 : 2,
+                        },
                       ]}
                     >
                       <Animated.View
@@ -923,6 +1036,7 @@ export default function AnalyticsScreen() {
                           {
                             width: `${Math.min(100, Math.max(2, item.percentage))}%`,
                             backgroundColor: item.color,
+                            borderRadius: isChiikawa ? 999 : 2,
                             transformOrigin: 'left center',
                             transform: [{ scaleX: rankingBarAnim }],
                           },
@@ -952,10 +1066,12 @@ export default function AnalyticsScreen() {
             style={[
               styles.pickerSheet,
               {
-                backgroundColor: isDark
-                  ? 'rgba(10, 15, 30, 0.94)'
-                  : 'rgba(255, 255, 255, 0.96)',
-                borderColor: colors.primary,
+                backgroundColor: colors.modalBg,
+                borderColor: isChiikawa ? colors.cardBorder : colors.primary,
+                borderTopLeftRadius: isChiikawa ? radius.card : HUD_RADIUS_LG,
+                borderTopRightRadius: isChiikawa ? radius.card : HUD_RADIUS_LG,
+                borderWidth: isChiikawa ? 1.5 : 1,
+                borderBottomWidth: 0,
               },
             ]}
             onPress={(e) => e.stopPropagation()}
@@ -973,6 +1089,7 @@ export default function AnalyticsScreen() {
                   {
                     backgroundColor: colors.surfaceElevated,
                     borderColor: colors.cardBorder,
+                    borderRadius: isChiikawa ? 999 : HUD_RADIUS,
                   },
                 ]}
               >
@@ -986,6 +1103,7 @@ export default function AnalyticsScreen() {
                 {
                   backgroundColor: colors.surfaceElevated,
                   borderColor: colors.cardBorder,
+                  borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
                 },
               ]}
             >
@@ -997,6 +1115,7 @@ export default function AnalyticsScreen() {
                     onPress={() => setPickerTimeTab(tab.key)}
                     style={[
                       styles.segmentedTab,
+                      isChiikawa && { borderRadius: radius.sm },
                       isActive && {
                         backgroundColor: colors.primaryBg,
                         borderColor: colors.primary,
@@ -1040,6 +1159,7 @@ export default function AnalyticsScreen() {
                             ? colors.primaryBg
                             : colors.surfaceElevated,
                           borderColor: isSelected ? colors.primary : colors.cardBorder,
+                          borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
                         },
                         pressed && { opacity: 0.78 },
                       ]}
@@ -1088,6 +1208,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   titleAccent: {
     width: 4,

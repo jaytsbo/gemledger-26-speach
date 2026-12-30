@@ -15,6 +15,8 @@ export const EXCLUDED_FLOW_CATEGORIES = new Set(['初始資產', '內部轉帳',
 
 export type FlowType = 'expense' | 'income';
 export type BreakdownDimension = 'category' | 'account';
+export type AnalyticsTimeMode = 'all' | 'year' | 'month' | 'day';
+export type HomeTimeMode = 'recent' | 'year' | 'month' | 'day';
 
 export interface BreakdownStat {
   key: string;
@@ -311,6 +313,83 @@ export function computeTrendStats(
     }));
 }
 
+/**
+ * Build a Home ledger FilterState from an Analytics breakdown slice double-tap.
+ */
+export function buildAnalyticsDrilldownFilter(params: {
+  timeMode: AnalyticsTimeMode;
+  selectedTimeValue: string;
+  flow: FlowType;
+  dimension: BreakdownDimension;
+  key: string;
+}): FilterState {
+  const { timeMode, selectedTimeValue, flow, dimension, key } = params;
+  const cleanTime = (selectedTimeValue || '').trim();
+  const cleanKey = (key || '').trim();
+
+  let year = 'ALL';
+  let month = 'ALL';
+  let date = '';
+
+  if (timeMode === 'year') {
+    year = cleanTime || 'ALL';
+  } else if (timeMode === 'month') {
+    const [y = 'ALL', m = 'ALL'] = cleanTime.split('-');
+    year = y || 'ALL';
+    month = m || 'ALL';
+  } else if (timeMode === 'day') {
+    const [y = 'ALL', m = 'ALL'] = cleanTime.split('-');
+    year = y || 'ALL';
+    month = m || 'ALL';
+    date = cleanTime;
+  }
+
+  const account = dimension === 'account' ? cleanKey || '現金' : 'ALL';
+  const category = dimension === 'category' ? cleanKey || '未分類' : 'ALL';
+
+  console.log(
+    `[analytics/buildAnalyticsDrilldownFilter] Build - timeMode=${timeMode}, timeValue=${cleanTime}, flow=${flow}, dim=${dimension}, account=${account}, category=${category}`,
+  );
+
+  return {
+    year,
+    month,
+    date,
+    account,
+    category,
+    currency: 'ALL',
+    searchQuery: '',
+    flow,
+  };
+}
+
+/**
+ * Derive Home screen time mode and selected value from store filters.
+ */
+export function deriveHomeTimeSelection(
+  filters: Pick<FilterState, 'year' | 'month' | 'date'>,
+): { timeMode: HomeTimeMode; selectedTimeValue: string } {
+  const date = (filters.date || '').trim();
+  const year = (filters.year || 'ALL').trim();
+  const month = (filters.month || 'ALL').trim();
+
+  let result: { timeMode: HomeTimeMode; selectedTimeValue: string };
+  if (date) {
+    result = { timeMode: 'day', selectedTimeValue: date };
+  } else if (year !== 'ALL' && month !== 'ALL') {
+    result = { timeMode: 'month', selectedTimeValue: `${year}-${month}` };
+  } else if (year !== 'ALL') {
+    result = { timeMode: 'year', selectedTimeValue: year };
+  } else {
+    result = { timeMode: 'recent', selectedTimeValue: 'RECENT' };
+  }
+
+  console.log(
+    `[analytics/deriveHomeTimeSelection] Derive - timeMode=${result.timeMode}, value=${result.selectedTimeValue}`,
+  );
+  return result;
+}
+
 export function filterTransactions(
   transactions: Transaction[],
   filters: FilterState,
@@ -339,7 +418,7 @@ export function filterTransactions(
       if (
         filters.category &&
         filters.category !== 'ALL' &&
-        (tx.category || '').trim() !== filters.category.trim()
+        ((tx.category || '').trim() || '未分類') !== filters.category.trim()
       ) {
         return false;
       }
@@ -348,6 +427,13 @@ export function filterTransactions(
         filters.currency !== 'ALL' &&
         (tx.currency || 'TWD').trim().toUpperCase() !== filters.currency.trim().toUpperCase()
       ) {
+        return false;
+      }
+
+      if (filters.flow === 'expense' && !(Number(tx.amount) < 0)) {
+        return false;
+      }
+      if (filters.flow === 'income' && !(Number(tx.amount) > 0)) {
         return false;
       }
 

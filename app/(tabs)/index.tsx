@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Animated,
   Easing,
@@ -22,38 +23,39 @@ import {
   Check,
   Filter,
   Landmark,
-  Moon,
   Plus,
   RotateCcw,
   Search,
   Sparkles,
-  Sun,
   Tag,
   X,
 } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NetWorthHeroCard } from '@/components/NetWorthHeroCard';
 import { TransactionCard } from '@/components/TransactionCard';
+import { ChiikawaCharacterSprite } from '@/components/chiikawa/ChiikawaCharacterSprite';
 import { CyberNeuralBackground } from '@/components/ui/CyberNeuralBackground';
 import { HudReticle, MONO_FONT } from '@/components/ui/HudReticle';
+import { SettingsGearButton } from '@/components/ui/SettingsGearButton';
 import { SpringPressable } from '@/components/ui/SpringPressable';
 import { useScreenActive } from '@/hooks/useScreenActive';
 import { useLedgerStore } from '@/store/useLedgerStore';
-import { HUD_RADIUS, HUD_RADIUS_LG } from '@/theme/colors';
 import { useAppTheme } from '@/theme/ThemeContext';
 import { Transaction } from '@/types/ledger';
 import {
   DateGroupedSection,
+  HomeTimeMode,
   computeKPIStats,
+  deriveHomeTimeSelection,
   extractAvailableTimeBuckets,
   groupTransactionsByDate,
 } from '@/utils/analytics';
 import { getLocalDateOffset } from '@/utils/dateTime';
+import { isMascotVisible } from '@/utils/chiikawaCompanion';
 
 type PickerType = 'time' | 'account' | 'category' | null;
-type TimeMode = 'recent' | 'year' | 'month' | 'day';
 
-const TIME_TABS: { key: TimeMode; label: string }[] = [
+const TIME_TABS: { key: HomeTimeMode; label: string }[] = [
   { key: 'recent', label: '近兩日' },
   { key: 'year', label: '年' },
   { key: 'month', label: '月' },
@@ -82,11 +84,21 @@ function formatDateHeader(
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { colors, isDark, toggleTheme } = useAppTheme();
+  const {
+    colors,
+    isDark,
+    isFintech,
+    isCyberpunk,
+    isChiikawa,
+    showHudReticle,
+    borderWidth,
+    radius,
+  } = useAppTheme();
 
   const transactions = useLedgerStore((s) => s.transactions);
   const filteredTransactions = useLedgerStore((s) => s.filteredTransactions);
   const settings = useLedgerStore((s) => s.settings);
+  const companion = settings.chiikawaCompanion;
   const exchangeRates = useLedgerStore((s) => s.exchangeRates);
   const baseCurrency = useLedgerStore((s) => s.baseCurrency);
   const filters = useLedgerStore((s) => s.filters);
@@ -97,19 +109,37 @@ export default function HomeScreen() {
   const refreshAll = useLedgerStore((s) => s.refreshAll);
 
   const [activePicker, setActivePicker] = useState<PickerType>(null);
-  const [timeMode, setTimeMode] = useState<TimeMode>('recent');
+  const [timeMode, setTimeMode] = useState<HomeTimeMode>('recent');
   const [selectedTimeValue, setSelectedTimeValue] = useState<string>('RECENT');
-  const [pickerTimeTab, setPickerTimeTab] = useState<TimeMode>('recent');
+  const [pickerTimeTab, setPickerTimeTab] = useState<HomeTimeMode>('recent');
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [todayKey, setTodayKey] = useState(() => getLocalDateOffset(0));
   const [yesterdayKey, setYesterdayKey] = useState(() => getLocalDateOffset(-1));
   const isActive = useScreenActive();
+  const [reduceMotion, setReduceMotion] = useState(false);
   const chipPulse = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
-    if (!isActive) {
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) setReduceMotion(enabled);
+      })
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', (enabled) => {
+      setReduceMotion(enabled);
+    });
+    return () => {
+      mounted = false;
+      sub?.remove?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isActive || !isCyberpunk || reduceMotion) {
       chipPulse.stopAnimation();
+      chipPulse.setValue(1);
       return;
     }
     const useNative = Platform.OS !== 'web';
@@ -133,7 +163,7 @@ export default function HomeScreen() {
     return () => {
       loop.stop();
     };
-  }, [chipPulse, isActive]);
+  }, [chipPulse, isActive, isCyberpunk, reduceMotion]);
 
   useFocusEffect(
     useCallback(() => {
@@ -145,25 +175,23 @@ export default function HomeScreen() {
   );
 
   useEffect(() => {
-    const isDefaultTimeFilters =
-      filters.year === 'ALL' &&
-      filters.month === 'ALL' &&
-      !filters.date;
-    if (isDefaultTimeFilters && (timeMode !== 'recent' || selectedTimeValue !== 'RECENT')) {
+    const derived = deriveHomeTimeSelection(filters);
+    if (derived.timeMode !== timeMode || derived.selectedTimeValue !== selectedTimeValue) {
       console.log(
-        '[HomeScreen/filterSync] Reset - Restoring timeMode to recent due to cleared time filters',
+        `[HomeScreen/filterSync] Sync - Mode:${derived.timeMode}, Value:${derived.selectedTimeValue}`,
       );
-      setTimeMode('recent');
-      setSelectedTimeValue('RECENT');
+      setTimeMode(derived.timeMode);
+      setSelectedTimeValue(derived.selectedTimeValue);
     }
-  }, [filters.year, filters.month, filters.date, timeMode, selectedTimeValue]);
+  }, [filters, timeMode, selectedTimeValue]);
 
   const expandToAllPeriod = useMemo(
     () =>
       Boolean(filters.searchQuery.trim()) ||
       filters.account !== 'ALL' ||
-      filters.category !== 'ALL',
-    [filters.searchQuery, filters.account, filters.category],
+      filters.category !== 'ALL' ||
+      (filters.flow ?? 'ALL') !== 'ALL',
+    [filters.searchQuery, filters.account, filters.category, filters.flow],
   );
 
   const displayTransactions = useMemo(() => {
@@ -196,9 +224,10 @@ export default function HomeScreen() {
       timeMode !== 'recent' ||
       filters.account !== 'ALL' ||
       filters.category !== 'ALL' ||
+      (filters.flow ?? 'ALL') !== 'ALL' ||
       Boolean(filters.searchQuery.trim())
     );
-  }, [timeMode, filters.account, filters.category, filters.searchQuery]);
+  }, [timeMode, filters.account, filters.category, filters.flow, filters.searchQuery]);
 
   const timePillLabel = useMemo(() => {
     if (timeMode === 'recent') {
@@ -345,46 +374,82 @@ export default function HomeScreen() {
             <View
               style={[
                 styles.titleAccent,
-                { backgroundColor: colors.primary, shadowColor: colors.primary },
+                {
+                  backgroundColor: colors.primary,
+                  shadowColor: colors.primary,
+                  shadowOpacity: isCyberpunk ? 0.7 : 0,
+                  borderRadius: isChiikawa ? 3 : 2,
+                },
               ]}
             />
             <Text style={[styles.brandTitle, { color: colors.text }]}>GemLedger</Text>
-            <Animated.View
-              style={[
-                styles.versionChip,
-                {
-                  backgroundColor: colors.accentBg,
-                  borderColor: colors.accent,
-                  opacity: chipPulse,
-                },
-              ]}
-            >
-              <Sparkles size={10} color={colors.accent} />
-              <Text style={[styles.versionChipText, { color: colors.accent }]}>
-                AI 26
-              </Text>
-            </Animated.View>
+            {isChiikawa ? (
+              <View
+                style={[
+                  styles.versionChip,
+                  {
+                    backgroundColor: colors.accentBg,
+                    borderColor: colors.accentGlow,
+                    borderRadius: 999,
+                  },
+                ]}
+              >
+                <Sparkles size={10} color={colors.accent} />
+                <Text
+                  style={[
+                    styles.versionChipText,
+                    styles.sansFont,
+                    { color: colors.accent },
+                  ]}
+                >
+                  暖心
+                </Text>
+              </View>
+            ) : isCyberpunk ? (
+              <Animated.View
+                style={[
+                  styles.versionChip,
+                  {
+                    backgroundColor: colors.accentBg,
+                    borderColor: colors.accent,
+                    borderRadius: 4,
+                    opacity: chipPulse,
+                  },
+                ]}
+              >
+                <Sparkles size={10} color={colors.accent} />
+                <Text style={[styles.versionChipText, { color: colors.accent }]}>
+                  AI 26
+                </Text>
+              </Animated.View>
+            ) : (
+              <View
+                style={[
+                  styles.versionChip,
+                  {
+                    backgroundColor: colors.primaryBg,
+                    borderColor: colors.primaryGlow,
+                    borderRadius: 999,
+                  },
+                ]}
+              >
+                <Sparkles size={10} color={colors.primary} />
+                <Text
+                  style={[
+                    styles.versionChipText,
+                    styles.sansFont,
+                    { color: colors.primary },
+                  ]}
+                >
+                  AI 26
+                </Text>
+              </View>
+            )}
           </View>
 
-          <Pressable
-            onPress={toggleTheme}
-            style={({ pressed }) => [
-              styles.themeBtn,
-              {
-                backgroundColor: colors.primaryBg,
-                borderColor: colors.primaryGlow,
-              },
-              pressed && { opacity: 0.75 },
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="切換深淺色主題"
-          >
-            {isDark ? (
-              <Sun size={18} color={colors.primary} />
-            ) : (
-              <Moon size={18} color={colors.primary} />
-            )}
-          </Pressable>
+          <View style={styles.topBarActions}>
+            <SettingsGearButton />
+          </View>
         </View>
 
         {/* Net Worth Hero Card */}
@@ -394,14 +459,30 @@ export default function HomeScreen() {
           <View
             style={[
               styles.refreshErrorBanner,
-              { backgroundColor: colors.expenseBg, borderColor: colors.expense },
+              {
+                backgroundColor: colors.expenseBg,
+                borderColor: colors.expense,
+                borderRadius: radius.md,
+                borderWidth,
+              },
             ]}
           >
             <AlertTriangle size={15} color={colors.expense} />
-            <Text style={[styles.refreshErrorText, { color: colors.expense }]}>
+            <Text
+              style={[
+                styles.refreshErrorText,
+                !isCyberpunk && styles.sansFont,
+                { color: colors.expense },
+              ]}
+            >
               {refreshError}
             </Text>
-            <Pressable onPress={() => setRefreshError(null)} hitSlop={8}>
+            <Pressable
+              onPress={() => setRefreshError(null)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="關閉錯誤訊息"
+            >
               <X size={15} color={colors.textMuted} />
             </Pressable>
           </View>
@@ -414,6 +495,8 @@ export default function HomeScreen() {
             {
               backgroundColor: colors.inputBg,
               borderColor: filters.searchQuery ? colors.primary : colors.cardBorder,
+              borderRadius: radius.card,
+              borderWidth,
             },
           ]}
         >
@@ -428,11 +511,13 @@ export default function HomeScreen() {
             placeholderTextColor={colors.textMuted}
             style={[styles.searchInput, { color: colors.text }]}
             returnKeyType="search"
+            accessibilityLabel="搜尋交易明細"
           />
           {Boolean(filters.searchQuery) && (
             <Pressable
               onPress={() => setFilter({ searchQuery: '' })}
               hitSlop={8}
+              accessibilityRole="button"
               accessibilityLabel="清除搜尋"
             >
               <X size={16} color={colors.textMuted} />
@@ -450,6 +535,8 @@ export default function HomeScreen() {
             onPress={handleOpenTimePicker}
             pressedScale={0.95}
             haptic="selection"
+            accessibilityRole="button"
+            accessibilityLabel={timePillLabel}
             style={[
               styles.filterPill,
               {
@@ -457,6 +544,8 @@ export default function HomeScreen() {
                   timeMode !== 'recent' ? colors.primaryBg : colors.surface,
                 borderColor:
                   timeMode !== 'recent' ? colors.primary : colors.cardBorder,
+                borderRadius: isCyberpunk ? radius.sm : 999,
+                borderWidth,
               },
             ]}
           >
@@ -467,6 +556,7 @@ export default function HomeScreen() {
             <Text
               style={[
                 styles.filterPillText,
+                !isCyberpunk && styles.sansFont,
                 {
                   color: timeMode !== 'recent' ? colors.primary : colors.textSecondary,
                 },
@@ -480,6 +570,8 @@ export default function HomeScreen() {
             onPress={() => setActivePicker('account')}
             pressedScale={0.95}
             haptic="selection"
+            accessibilityRole="button"
+            accessibilityLabel={filters.account === 'ALL' ? '篩選帳戶' : `帳戶 ${filters.account}`}
             style={[
               styles.filterPill,
               {
@@ -487,6 +579,8 @@ export default function HomeScreen() {
                   filters.account !== 'ALL' ? colors.primaryBg : colors.surface,
                 borderColor:
                   filters.account !== 'ALL' ? colors.primary : colors.cardBorder,
+                borderRadius: isCyberpunk ? radius.sm : 999,
+                borderWidth,
               },
             ]}
           >
@@ -497,6 +591,7 @@ export default function HomeScreen() {
             <Text
               style={[
                 styles.filterPillText,
+                !isCyberpunk && styles.sansFont,
                 {
                   color: filters.account !== 'ALL' ? colors.primary : colors.textSecondary,
                 },
@@ -512,6 +607,10 @@ export default function HomeScreen() {
             onPress={() => setActivePicker('category')}
             pressedScale={0.95}
             haptic="selection"
+            accessibilityRole="button"
+            accessibilityLabel={
+              filters.category === 'ALL' ? '篩選分類' : `分類 ${filters.category}`
+            }
             style={[
               styles.filterPill,
               {
@@ -519,6 +618,8 @@ export default function HomeScreen() {
                   filters.category !== 'ALL' ? colors.primaryBg : colors.surface,
                 borderColor:
                   filters.category !== 'ALL' ? colors.primary : colors.cardBorder,
+                borderRadius: isCyberpunk ? radius.sm : 999,
+                borderWidth,
               },
             ]}
           >
@@ -529,6 +630,7 @@ export default function HomeScreen() {
             <Text
               style={[
                 styles.filterPillText,
+                !isCyberpunk && styles.sansFont,
                 {
                   color: filters.category !== 'ALL' ? colors.primary : colors.textSecondary,
                 },
@@ -540,21 +642,72 @@ export default function HomeScreen() {
             </Text>
           </SpringPressable>
 
+          {(filters.flow === 'expense' || filters.flow === 'income') && (
+            <SpringPressable
+              onPress={() => {
+                console.log('[HomeScreen/clearFlow] Reset - Clearing flow filter');
+                setFilter({ flow: 'ALL' });
+              }}
+              pressedScale={0.95}
+              haptic="selection"
+              accessibilityRole="button"
+              accessibilityLabel={`清除${filters.flow === 'expense' ? '僅支出' : '僅收入'}篩選`}
+              style={[
+                styles.filterPill,
+                {
+                  backgroundColor:
+                    filters.flow === 'expense' ? colors.expenseBg : colors.incomeBg,
+                  borderColor:
+                    filters.flow === 'expense' ? colors.expense : colors.income,
+                  borderRadius: isCyberpunk ? radius.sm : 999,
+                  borderWidth,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.filterPillText,
+                  !isCyberpunk && styles.sansFont,
+                  {
+                    color:
+                      filters.flow === 'expense' ? colors.expense : colors.income,
+                  },
+                ]}
+              >
+                {filters.flow === 'expense' ? '僅支出' : '僅收入'}
+              </Text>
+              <X
+                size={12}
+                color={filters.flow === 'expense' ? colors.expense : colors.income}
+              />
+            </SpringPressable>
+          )}
+
           {hasActiveFilters && (
             <SpringPressable
               onPress={handleReset}
               pressedScale={0.95}
               haptic="selection"
+              accessibilityRole="button"
+              accessibilityLabel="重置篩選"
               style={[
                 styles.filterPill,
                 {
                   backgroundColor: colors.expenseBg,
                   borderColor: colors.expense,
+                  borderRadius: isCyberpunk ? radius.sm : 999,
+                  borderWidth,
                 },
               ]}
             >
               <RotateCcw size={12} color={colors.expense} />
-              <Text style={[styles.filterPillText, { color: colors.expense }]}>
+              <Text
+                style={[
+                  styles.filterPillText,
+                  !isCyberpunk && styles.sansFont,
+                  { color: colors.expense },
+                ]}
+              >
                 重置篩選
               </Text>
             </SpringPressable>
@@ -564,8 +717,14 @@ export default function HomeScreen() {
         {/* Timeline Section Title */}
         <View style={styles.timelineTitleRow}>
           <View style={styles.timelineTitleLeft}>
-            <Filter size={13} color={colors.accent} />
-            <Text style={[styles.timelineTitle, { color: colors.textSecondary }]}>
+            <Filter size={13} color={isFintech ? colors.primary : colors.accent} />
+            <Text
+              style={[
+                styles.timelineTitle,
+                !isCyberpunk && styles.sansFont,
+                { color: colors.textSecondary },
+              ]}
+            >
               交易明細時間軸
             </Text>
           </View>
@@ -575,13 +734,17 @@ export default function HomeScreen() {
     [
       colors,
       chipPulse,
-      toggleTheme,
-      isDark,
+      isFintech,
+      isCyberpunk,
+      isChiikawa,
+      borderWidth,
+      radius,
       kpiStats,
       refreshError,
       filters.searchQuery,
       filters.account,
       filters.category,
+      filters.flow,
       setFilter,
       handleOpenTimePicker,
       timeMode,
@@ -607,7 +770,13 @@ export default function HomeScreen() {
       return (
         <View style={styles.sectionHeader}>
           <View style={styles.sectionHeaderLeft}>
-            <Text style={[styles.sectionDateText, { color: colors.textSecondary }]}>
+            <Text
+              style={[
+                styles.sectionDateText,
+                !isCyberpunk && styles.sansFont,
+                { color: colors.textSecondary },
+              ]}
+            >
               {title}
             </Text>
             {Boolean(badge) && (
@@ -616,11 +785,18 @@ export default function HomeScreen() {
                   styles.dayBadge,
                   {
                     backgroundColor: colors.primaryBg,
-                    borderColor: colors.primaryGlow,
+                    borderColor: isFintech ? 'transparent' : colors.primaryGlow,
+                    borderRadius: isCyberpunk ? 4 : 999,
                   },
                 ]}
               >
-                <Text style={[styles.dayBadgeText, { color: colors.primary }]}>
+                <Text
+                  style={[
+                    styles.dayBadgeText,
+                    !isCyberpunk && styles.sansFont,
+                    { color: colors.primary },
+                  ]}
+                >
                   {badge}
                 </Text>
               </View>
@@ -636,6 +812,8 @@ export default function HomeScreen() {
       colors.primaryBg,
       colors.primaryGlow,
       colors.primary,
+      isFintech,
+      isCyberpunk,
     ],
   );
 
@@ -694,12 +872,42 @@ export default function HomeScreen() {
                 styles.emptyCard,
                 {
                   backgroundColor: colors.card,
-                  borderColor: colors.accent,
+                  borderRadius: radius.card,
+                  borderWidth,
+                  borderColor: isCyberpunk ? colors.accent : colors.cardBorder,
+                  ...(!isCyberpunk
+                    ? {
+                        shadowColor: colors.shadow,
+                        shadowOffset: { width: 0, height: isFintech ? 3 : 6 },
+                        shadowOpacity: isDark
+                          ? isFintech
+                            ? 0.22
+                            : 0.28
+                          : isFintech
+                            ? 0.05
+                            : 0.08,
+                        shadowRadius: isFintech ? 10 : 14,
+                        elevation: isFintech ? 2 : 3,
+                      }
+                    : null),
                 },
               ]}
             >
-              <HudReticle variant="accent" />
-              <Text style={[styles.emptyTitle, { color: colors.text }]}>
+              {showHudReticle ? <HudReticle variant="accent" /> : null}
+              {isChiikawa && isMascotVisible(companion?.character) ? (
+                <ChiikawaCharacterSprite
+                  character={companion.character}
+                  mood="idle"
+                  size={68}
+                />
+              ) : null}
+              <Text
+                style={[
+                  styles.emptyTitle,
+                  !isCyberpunk && styles.sansFont,
+                  { color: colors.text },
+                ]}
+              >
                 {hasActiveFilters ? '查無符合條件的交易' : '尚無記帳資料'}
               </Text>
               <Text style={[styles.emptySubtitle, { color: colors.textMuted }]}>
@@ -710,20 +918,48 @@ export default function HomeScreen() {
               {hasActiveFilters ? (
                 <Pressable
                   onPress={handleReset}
-                  style={[styles.emptyActionBtn, { backgroundColor: colors.primary }]}
+                  accessibilityRole="button"
+                  accessibilityLabel="清除所有篩選"
+                  style={[
+                    styles.emptyActionBtn,
+                    {
+                      backgroundColor: colors.primary,
+                      borderRadius: radius.md,
+                    },
+                  ]}
                 >
                   <RotateCcw size={14} color={colors.onPrimary} />
-                  <Text style={[styles.emptyActionText, { color: colors.onPrimary }]}>
+                  <Text
+                    style={[
+                      styles.emptyActionText,
+                      !isCyberpunk && styles.sansFont,
+                      { color: colors.onPrimary },
+                    ]}
+                  >
                     清除所有篩選
                   </Text>
                 </Pressable>
               ) : (
                 <Pressable
                   onPress={() => router.push('/quick-add')}
-                  style={[styles.emptyActionBtn, { backgroundColor: colors.primary }]}
+                  accessibilityRole="button"
+                  accessibilityLabel="立即記一筆"
+                  style={[
+                    styles.emptyActionBtn,
+                    {
+                      backgroundColor: colors.primary,
+                      borderRadius: radius.md,
+                    },
+                  ]}
                 >
                   <Plus size={14} color={colors.onPrimary} />
-                  <Text style={[styles.emptyActionText, { color: colors.onPrimary }]}>
+                  <Text
+                    style={[
+                      styles.emptyActionText,
+                      !isCyberpunk && styles.sansFont,
+                      { color: colors.onPrimary },
+                    ]}
+                  >
                     立即記一筆
                   </Text>
                 </Pressable>
@@ -748,26 +984,38 @@ export default function HomeScreen() {
             style={[
               styles.pickerSheet,
               {
-                backgroundColor: isDark
-                  ? 'rgba(10, 15, 30, 0.94)'
-                  : 'rgba(255, 255, 255, 0.96)',
-                borderColor: colors.primaryGlow,
+                backgroundColor: colors.modalBg,
+                borderColor: isCyberpunk ? colors.primaryGlow : colors.cardBorder,
+                borderTopLeftRadius: radius.card,
+                borderTopRightRadius: radius.card,
+                borderWidth,
+                borderBottomWidth: 0,
               },
             ]}
             onPress={(e) => e.stopPropagation()}
           >
-            <HudReticle variant="primary" />
+            {showHudReticle ? <HudReticle variant="primary" /> : null}
             <View style={styles.pickerHeader}>
-              <Text style={[styles.pickerTitle, { color: colors.text }]}>
+              <Text
+                style={[
+                  styles.pickerTitle,
+                  !isCyberpunk && styles.sansFont,
+                  { color: colors.text },
+                ]}
+              >
                 {pickerConfig?.title || '選擇篩選'}
               </Text>
               <Pressable
                 onPress={() => setActivePicker(null)}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="關閉篩選選單"
                 style={[
                   styles.pickerCloseBtn,
                   {
                     backgroundColor: colors.chipBg,
                     borderColor: colors.cardBorder,
+                    borderRadius: isCyberpunk ? radius.sm : 999,
                   },
                 ]}
               >
@@ -782,6 +1030,8 @@ export default function HomeScreen() {
                   {
                     backgroundColor: colors.surfaceElevated,
                     borderColor: colors.cardBorder,
+                    borderRadius: radius.md,
+                    borderWidth,
                   },
                 ]}
               >
@@ -791,8 +1041,12 @@ export default function HomeScreen() {
                     <Pressable
                       key={tab.key}
                       onPress={() => setPickerTimeTab(tab.key)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`切換至${tab.label}`}
+                      accessibilityState={{ selected: isActive }}
                       style={[
                         styles.segmentedTab,
+                        { borderRadius: radius.sm },
                         isActive && {
                           backgroundColor: colors.primaryBg,
                           borderColor: colors.primary,
@@ -802,6 +1056,7 @@ export default function HomeScreen() {
                       <Text
                         style={[
                           styles.segmentedTabText,
+                          !isCyberpunk && styles.sansFont,
                           {
                             color: isActive ? colors.primary : colors.textSecondary,
                           },
@@ -820,7 +1075,13 @@ export default function HomeScreen() {
               showsVerticalScrollIndicator={false}
             >
               {pickerConfig?.options.length === 0 ? (
-                <Text style={[styles.pickerEmptyText, { color: colors.textMuted }]}>
+                <Text
+                  style={[
+                    styles.pickerEmptyText,
+                    !isCyberpunk && styles.sansFont,
+                    { color: colors.textMuted },
+                  ]}
+                >
                   目前沒有可選擇的資料
                 </Text>
               ) : (
@@ -830,6 +1091,9 @@ export default function HomeScreen() {
                     <Pressable
                       key={opt.value}
                       onPress={() => handleSelectPickerOption(opt.value)}
+                      accessibilityRole="button"
+                      accessibilityLabel={opt.label}
+                      accessibilityState={{ selected: isSelected }}
                       style={({ pressed }) => [
                         styles.pickerOption,
                         {
@@ -837,6 +1101,8 @@ export default function HomeScreen() {
                             ? colors.primaryBg
                             : colors.surfaceElevated,
                           borderColor: isSelected ? colors.primary : colors.cardBorder,
+                          borderRadius: radius.md,
+                          borderWidth,
                         },
                         pressed && { opacity: 0.78 },
                       ]}
@@ -844,6 +1110,7 @@ export default function HomeScreen() {
                       <Text
                         style={[
                           styles.pickerOptionText,
+                          !isCyberpunk && styles.sansFont,
                           { color: isSelected ? colors.primary : colors.text },
                         ]}
                       >
@@ -872,6 +1139,9 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   listContainer: {
+    width: '100%',
+    maxWidth: 960,
+    alignSelf: 'center',
     paddingHorizontal: 16,
     paddingBottom: 116,
   },
@@ -885,8 +1155,6 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 12,
     paddingVertical: 9,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
   },
   refreshErrorText: {
     flex: 1,
@@ -932,20 +1200,15 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: 0.3,
   },
-  themeBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
+  topBarActions: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 8,
   },
   searchContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
     paddingHorizontal: 13,
     paddingVertical: Platform.OS === 'ios' ? 11 : 8,
   },
@@ -964,10 +1227,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 10,
+    minHeight: 34,
+    paddingHorizontal: 11,
     paddingVertical: 7,
-    borderRadius: 6,
-    borderWidth: 1,
   },
   filterPillText: {
     fontFamily: MONO_FONT,
@@ -1035,8 +1297,6 @@ const styles = StyleSheet.create({
   emptyCard: {
     position: 'relative',
     marginTop: 20,
-    borderRadius: HUD_RADIUS_LG,
-    borderWidth: 1,
     padding: 28,
     alignItems: 'center',
     gap: 8,
@@ -1055,9 +1315,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    minHeight: 44,
     paddingHorizontal: 16,
     paddingVertical: 10,
-    borderRadius: HUD_RADIUS,
     marginTop: 8,
   },
   emptyActionText: {
@@ -1072,9 +1332,9 @@ const styles = StyleSheet.create({
   },
   pickerSheet: {
     position: 'relative',
-    borderTopLeftRadius: HUD_RADIUS_LG,
-    borderTopRightRadius: HUD_RADIUS_LG,
-    borderWidth: 1,
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
     borderBottomWidth: 0,
     padding: 20,
     maxHeight: '70%',
@@ -1092,9 +1352,8 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
   pickerCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: HUD_RADIUS,
+    width: 36,
+    height: 36,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1102,18 +1361,16 @@ const styles = StyleSheet.create({
   segmentedTabsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
     padding: 4,
     gap: 4,
     marginBottom: 14,
   },
   segmentedTab: {
     flex: 1,
+    minHeight: 38,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 8,
-    borderRadius: 6,
     borderWidth: 1,
     borderColor: 'transparent',
   },
@@ -1135,10 +1392,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    minHeight: 44,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
     marginBottom: 8,
   },
   pickerOptionText: {
@@ -1146,5 +1402,8 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+  },
+  sansFont: {
+    fontFamily: undefined,
   },
 });

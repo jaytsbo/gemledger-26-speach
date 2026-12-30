@@ -1,6 +1,6 @@
 {
   "name": "gemledger-26",
-  "version": "2.1.3",
+  "version": "2.1.6",
   "description": "GemLedger-26 Mobile — Local-First 多幣別 AI 智慧記帳系統 (React Native + Expo + SQLite + Gemini 3.5 AI)",
   "main": "expo-router/entry",
   "scripts": {
@@ -9,7 +9,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "typecheck": "tsc --noEmit",
-    "test": "npx tsx --test tests/ledger.test.ts tests/ai-speed.test.ts tests/data-layer.test.ts tests/analytics-breakdown.test.ts",
+    "test": "npx tsx --test tests/ledger.test.ts tests/ai-speed.test.ts tests/data-layer.test.ts tests/analytics-breakdown.test.ts tests/budget.test.ts tests/chiikawa-theme.test.ts",
     "ver": "node scripts/version.mjs show",
     "ver:patch": "node scripts/version.mjs patch",
     "ver:minor": "node scripts/version.mjs minor",

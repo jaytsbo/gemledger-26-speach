@@ -17,7 +17,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { getAccountMeta, getCategoryMeta, HUD_RADIUS } from '../theme/colors';
+import { getAccountMeta, getCategoryMeta } from '../theme/colors';
 import { useAppTheme } from '../theme/ThemeContext';
 import { HudReticle, MONO_FONT } from './ui/HudReticle';
 import { SpringPressable } from './ui/SpringPressable';
@@ -65,7 +65,7 @@ function formatFallbackReason(reason?: string): string {
   return FALLBACK_REASON_LABELS[clean] ?? clean;
 }
 
-export function AIDraftCard({
+export const AIDraftCard = React.memo(function AIDraftCard({
   draft,
   index,
   baseCurrency,
@@ -80,7 +80,17 @@ export function AIDraftCard({
   onUpdateDraft,
   onConfirm,
 }: AIDraftCardProps) {
-  const { colors } = useAppTheme();
+  const {
+    colors,
+    isDark,
+    preset,
+    isFintech,
+    isCyberpunk,
+    isChiikawa,
+    showHudReticle,
+    borderWidth,
+    radius,
+  } = useAppTheme();
   const [isEditing, setIsEditing] = useState(false);
 
   // Local editing buffers while inline fine-tuning is open
@@ -96,7 +106,7 @@ export function AIDraftCard({
   const [editError, setEditError] = useState<string | null>(null);
 
   const isExpense = draft.amount <= 0;
-  const catMeta = getCategoryMeta(draft.category);
+  const catMeta = getCategoryMeta(draft.category, preset);
   const accMeta = getAccountMeta(draft.account);
 
   const convertedAmount = useMemo(
@@ -193,55 +203,121 @@ export function AIDraftCard({
   const amountPrefix = isExpense ? '' : '+';
   const fallbackLabel = formatFallbackReason(fallbackReason);
 
+  const cardBorderColor = isSaved
+    ? colors.income
+    : isChiikawa
+      ? isFallback
+        ? colors.cardBorder
+        : colors.primaryGlow
+      : isFintech
+        ? isFallback
+          ? colors.warning
+          : colors.border
+        : colors.primary;
+
+  const showDraftLabel = isSaved || isCyberpunk || isChiikawa;
+  const showEngineBadge = isFallback || isCyberpunk || isChiikawa;
+  const showTopRow = showDraftLabel || showEngineBadge;
+  const useSansLabels = isChiikawa || isFintech;
+
   return (
     <View
       style={[
         styles.card,
         {
           backgroundColor: colors.card,
-          borderColor: isSaved ? colors.income : colors.primary,
+          borderColor: cardBorderColor,
+          borderRadius: radius.card,
+          borderWidth,
+          ...(isChiikawa
+            ? {
+                shadowColor: colors.shadow,
+                shadowOffset: { width: 0, height: 5 },
+                shadowOpacity: isDark ? 0.3 : 0.1,
+                shadowRadius: 12,
+                elevation: 3,
+              }
+            : isFintech
+              ? {
+                  shadowColor: colors.shadow,
+                  shadowOffset: { width: 0, height: 2 },
+                  shadowOpacity: isDark ? 0.24 : 0.06,
+                  shadowRadius: 8,
+                  elevation: 2,
+                }
+              : null),
         },
       ]}
     >
-      <HudReticle variant={isFallback ? 'accent' : 'primary'} />
+      {showHudReticle ? <HudReticle variant={isFallback ? 'accent' : 'primary'} /> : null}
 
-      {/* Top Meta Badges Row */}
-      <View style={styles.topRow}>
-        <Text
-          style={[
-            styles.draftIndex,
-            { color: isSaved ? colors.income : colors.primary },
-          ]}
-        >
-          {isSaved ? '已寫入帳本' : `待確認草稿 #${index + 1}`}
-        </Text>
+      {/* Top Meta Badges Row (trimmed on calm Fintech preset unless saved/fallback) */}
+      {showTopRow ? (
+        <View style={styles.topRow}>
+          {showDraftLabel ? (
+            <Text
+              style={[
+                styles.draftIndex,
+                useSansLabels && styles.sansFont,
+                { color: isSaved ? colors.income : colors.primary },
+              ]}
+            >
+              {isSaved ? '已寫入帳本' : `待確認草稿 #${index + 1}`}
+            </Text>
+          ) : (
+            <View />
+          )}
 
-        {isFallback ? (
-          <View
-            style={[
-              styles.engineBadge,
-              { backgroundColor: colors.warningBg, borderColor: colors.warning },
-            ]}
-          >
-            <AlertTriangle size={12} color={colors.warning} />
-            <Text style={[styles.engineBadgeText, { color: colors.warning }]} numberOfLines={2}>
-              離線降級{fallbackLabel ? ` · ${fallbackLabel}` : ''}
-            </Text>
-          </View>
-        ) : (
-          <View
-            style={[
-              styles.engineBadge,
-              { backgroundColor: colors.accentBg, borderColor: colors.accent },
-            ]}
-          >
-            <Sparkles size={12} color={colors.accent} />
-            <Text style={[styles.engineBadgeText, { color: colors.accent }]}>
-              {modelUsed || 'gemini-3.5-flash-lite'}
-            </Text>
-          </View>
-        )}
-      </View>
+          {showEngineBadge ? (
+            isFallback ? (
+              <View
+                style={[
+                  styles.engineBadge,
+                  {
+                    backgroundColor: colors.warningBg,
+                    borderColor: colors.warning,
+                    borderRadius: isChiikawa ? 999 : radius.sm,
+                  },
+                ]}
+              >
+                <AlertTriangle size={12} color={colors.warning} />
+                <Text
+                  style={[
+                    styles.engineBadgeText,
+                    useSansLabels && styles.sansFont,
+                    { color: colors.warning },
+                  ]}
+                  numberOfLines={2}
+                >
+                  離線降級{fallbackLabel ? ` · ${fallbackLabel}` : ''}
+                </Text>
+              </View>
+            ) : (
+              <View
+                style={[
+                  styles.engineBadge,
+                  {
+                    backgroundColor: colors.accentBg,
+                    borderColor: isChiikawa ? colors.accentGlow : colors.accent,
+                    borderRadius: isChiikawa ? 999 : radius.sm,
+                  },
+                ]}
+              >
+                <Sparkles size={12} color={colors.accent} />
+                <Text
+                  style={[
+                    styles.engineBadgeText,
+                    isChiikawa && styles.sansFont,
+                    { color: colors.accent },
+                  ]}
+                >
+                  {modelUsed || 'gemini-3.5-flash-lite'}
+                </Text>
+              </View>
+            )
+          ) : null}
+        </View>
+      ) : null}
 
       {/* Main Summary Row */}
       <View style={styles.summaryRow}>
@@ -253,7 +329,11 @@ export function AIDraftCard({
             <View
               style={[
                 styles.pill,
-                { backgroundColor: catMeta.bgColor, borderColor: catMeta.color },
+                {
+                  backgroundColor: catMeta.bgColor,
+                  borderColor: catMeta.color,
+                  borderRadius: isChiikawa ? 999 : radius.sm,
+                },
               ]}
             >
               <View style={[styles.dot, { backgroundColor: catMeta.color }]} />
@@ -262,7 +342,11 @@ export function AIDraftCard({
             <View
               style={[
                 styles.pill,
-                { backgroundColor: accMeta.bgColor, borderColor: accMeta.color },
+                {
+                  backgroundColor: accMeta.bgColor,
+                  borderColor: accMeta.color,
+                  borderRadius: isChiikawa ? 999 : radius.sm,
+                },
               ]}
             >
               <Text style={[styles.pillText, { color: accMeta.color }]}>{draft.account}</Text>
@@ -271,13 +355,33 @@ export function AIDraftCard({
         </View>
 
         <View style={styles.amountBlock}>
-          <Text style={[styles.amountText, { color: amountColor }]}>
+          <Text
+            style={[
+              styles.amountText,
+              isChiikawa && styles.sansFont,
+              { color: amountColor },
+            ]}
+          >
             {amountPrefix}
             {formatMoney(draft.amount, draft.currency)}
           </Text>
-          <Text style={[styles.currencyTag, { color: colors.textMuted }]}>{draft.currency}</Text>
+          <Text
+            style={[
+              styles.currencyTag,
+              isChiikawa && styles.sansFont,
+              { color: colors.textMuted },
+            ]}
+          >
+            {draft.currency}
+          </Text>
           {showConverted ? (
-            <Text style={[styles.convertedText, { color: colors.textSecondary }]}>
+            <Text
+              style={[
+                styles.convertedText,
+                isChiikawa && styles.sansFont,
+                { color: colors.textSecondary },
+              ]}
+            >
               ≈ {formatMoney(convertedAmount, baseCurrency)}
             </Text>
           ) : null}
@@ -288,11 +392,27 @@ export function AIDraftCard({
       <View style={[styles.metaRow, { borderTopColor: colors.divider }]}>
         <View style={styles.metaItem}>
           <Calendar size={12} color={colors.textMuted} />
-          <Text style={[styles.metaText, { color: colors.textSecondary }]}>{draft.date}</Text>
+          <Text
+            style={[
+              styles.metaText,
+              isChiikawa && styles.sansFont,
+              { color: colors.textSecondary },
+            ]}
+          >
+            {draft.date}
+          </Text>
         </View>
         <View style={styles.metaItem}>
           <Clock size={12} color={colors.textMuted} />
-          <Text style={[styles.metaText, { color: colors.textSecondary }]}>{draft.time}</Text>
+          <Text
+            style={[
+              styles.metaText,
+              isChiikawa && styles.sansFont,
+              { color: colors.textSecondary },
+            ]}
+          >
+            {draft.time}
+          </Text>
         </View>
         {draft.note ? (
           <Text style={[styles.noteText, { color: colors.textMuted }]} numberOfLines={1}>
@@ -303,9 +423,27 @@ export function AIDraftCard({
 
       {/* Expandable Inline Fine-Tuning Mode */}
       {isEditing ? (
-        <View style={[styles.editBox, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}>
+        <View
+          style={[
+            styles.editBox,
+            {
+              backgroundColor: colors.surfaceElevated,
+              borderColor: isChiikawa ? colors.cardBorder : colors.border,
+              borderRadius: radius.md,
+              borderWidth,
+            },
+          ]}
+        >
           <View style={styles.editHeader}>
-            <Text style={[styles.editTitle, { color: colors.primary }]}>微調明細內容</Text>
+            <Text
+              style={[
+                styles.editTitle,
+                useSansLabels && styles.sansFont,
+                { color: colors.primary },
+              ]}
+            >
+              微調明細內容
+            </Text>
             <SpringPressable
               pressedScale={0.92}
               onPress={() => {
@@ -489,7 +627,7 @@ export function AIDraftCard({
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipScroll}>
             {categories.map((cat) => {
               const selected = editCategory === cat;
-              const meta = getCategoryMeta(cat);
+              const meta = getCategoryMeta(cat, preset);
               return (
                 <SpringPressable
                   key={cat}
@@ -557,10 +695,24 @@ export function AIDraftCard({
             pressedScale={0.95}
             haptic="light"
             onPress={applyEdit}
-            style={[styles.applyEditBtn, { backgroundColor: colors.primary }]}
+            style={[
+              styles.applyEditBtn,
+              {
+                backgroundColor: colors.primary,
+                borderRadius: radius.sm,
+              },
+            ]}
           >
             <Check size={16} color={colors.onPrimary} />
-            <Text style={[styles.applyEditText, { color: colors.onPrimary }]}>套用微調</Text>
+            <Text
+              style={[
+                styles.applyEditText,
+                useSansLabels && styles.sansFont,
+                { color: colors.onPrimary },
+              ]}
+            >
+              套用微調
+            </Text>
           </SpringPressable>
         </View>
       ) : null}
@@ -578,12 +730,20 @@ export function AIDraftCard({
               {
                 backgroundColor: colors.chipBg,
                 borderColor: colors.border,
+                borderRadius: radius.sm,
+                borderWidth,
                 opacity: isSubmitting ? 0.5 : 1,
               },
             ]}
           >
             <Pencil size={14} color={colors.textSecondary} />
-            <Text style={[styles.secondaryBtnText, { color: colors.textSecondary }]}>
+            <Text
+              style={[
+                styles.secondaryBtnText,
+                useSansLabels && styles.sansFont,
+                { color: colors.textSecondary },
+              ]}
+            >
               {isEditing ? '完成微調' : '微調'}
             </Text>
           </SpringPressable>
@@ -599,6 +759,8 @@ export function AIDraftCard({
             {
               backgroundColor: isSaved ? colors.incomeBg : colors.primary,
               borderColor: isSaved ? colors.income : colors.primary,
+              borderRadius: radius.sm,
+              borderWidth,
               opacity: isSubmitting ? 0.7 : 1,
             },
           ]}
@@ -606,30 +768,52 @@ export function AIDraftCard({
           {isSubmitting ? (
             <>
               <ActivityIndicator size="small" color={colors.onPrimary} />
-              <Text style={[styles.confirmBtnText, { color: colors.onPrimary }]}>寫入中...</Text>
+              <Text
+                style={[
+                  styles.confirmBtnText,
+                  useSansLabels && styles.sansFont,
+                  { color: colors.onPrimary },
+                ]}
+              >
+                寫入中...
+              </Text>
             </>
           ) : isSaved ? (
             <>
               <CheckCircle2 size={16} color={colors.income} />
-              <Text style={[styles.confirmBtnText, { color: colors.income }]}>已寫入帳本</Text>
+              <Text
+                style={[
+                  styles.confirmBtnText,
+                  useSansLabels && styles.sansFont,
+                  { color: colors.income },
+                ]}
+              >
+                已寫入帳本
+              </Text>
             </>
           ) : (
             <>
               <Check size={16} color={colors.onPrimary} />
-              <Text style={[styles.confirmBtnText, { color: colors.onPrimary }]}>確認寫入</Text>
+              <Text
+                style={[
+                  styles.confirmBtnText,
+                  useSansLabels && styles.sansFont,
+                  { color: colors.onPrimary },
+                ]}
+              >
+                確認寫入
+              </Text>
             </>
           )}
         </SpringPressable>
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {
     position: 'relative',
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
     padding: 14,
     gap: 10,
   },
@@ -741,8 +925,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   editBox: {
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
     padding: 12,
     gap: 8,
   },
@@ -845,7 +1027,6 @@ const styles = StyleSheet.create({
   applyEditBtn: {
     marginTop: 4,
     height: 36,
-    borderRadius: HUD_RADIUS,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -868,8 +1049,6 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingHorizontal: 14,
     height: 40,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
   },
   secondaryBtnText: {
     fontSize: 13,
@@ -883,12 +1062,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
     height: 40,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
   },
   confirmBtnText: {
     fontSize: 13,
     fontWeight: '700',
     fontFamily: MONO_FONT,
+  },
+  sansFont: {
+    fontFamily: undefined,
   },
 });

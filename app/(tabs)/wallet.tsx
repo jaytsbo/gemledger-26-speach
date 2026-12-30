@@ -21,6 +21,7 @@ import Svg, {
 import { LedgerIcon } from '@/components/LedgerIcon';
 import { CyberNeuralBackground } from '@/components/ui/CyberNeuralBackground';
 import { HudReticle, MONO_FONT } from '@/components/ui/HudReticle';
+import { SettingsGearButton } from '@/components/ui/SettingsGearButton';
 import { SpringPressable } from '@/components/ui/SpringPressable';
 import { useLedgerStore } from '@/store/useLedgerStore';
 import { HUD_RADIUS, HUD_RADIUS_LG, getAccountMeta } from '@/theme/colors';
@@ -41,7 +42,7 @@ function normalizeDisplayBalance(balance: number, currency: string): number {
 
 export default function WalletScreen() {
   const router = useRouter();
-  const { colors, isDark } = useAppTheme();
+  const { colors, isDark, isChiikawa, radius } = useAppTheme();
 
   const transactions = useLedgerStore((s) => s.transactions);
   const settings = useLedgerStore((s) => s.settings);
@@ -82,6 +83,7 @@ export default function WalletScreen() {
         date: '',
         category: 'ALL',
         currency: 'ALL',
+        flow: 'ALL',
         searchQuery: '',
       });
       router.navigate('/(tabs)');
@@ -129,13 +131,19 @@ export default function WalletScreen() {
             <View
               style={[
                 styles.titleAccent,
-                { backgroundColor: colors.primary, shadowColor: colors.primary },
+                {
+                  backgroundColor: colors.primary,
+                  shadowColor: colors.primary,
+                  shadowOpacity: isChiikawa ? 0 : 0.5,
+                  borderRadius: isChiikawa ? 3 : 2,
+                },
               ]}
             />
             <Text style={[styles.pageTitle, { color: colors.text }]}>
               帳戶錢包
             </Text>
           </View>
+          <SettingsGearButton />
         </View>
 
         {refreshError ? (
@@ -162,8 +170,11 @@ export default function WalletScreen() {
             {
               backgroundColor: colors.card,
               borderColor: colors.cardBorder,
+              borderRadius: radius.card,
+              borderWidth: isChiikawa ? 1.5 : 1,
               shadowColor: colors.shadow,
-              shadowOpacity: isDark ? 0.35 : 0.08,
+              shadowOpacity: isDark ? 0.35 : (isChiikawa ? 0.09 : 0.08),
+              shadowRadius: isChiikawa ? 14 : 10,
             },
           ]}
         >
@@ -184,6 +195,8 @@ export default function WalletScreen() {
               {
                 backgroundColor: colors.surfaceElevated,
                 borderColor: colors.cardBorder,
+                borderRadius: isChiikawa ? 999 : 3,
+                height: isChiikawa ? 12 : 10,
               },
             ]}
           >
@@ -200,6 +213,7 @@ export default function WalletScreen() {
                         flexShrink: 1,
                         flexBasis: 0,
                         backgroundColor: segColor,
+                        borderRadius: isChiikawa ? 999 : 0,
                       },
                     ]}
                   />
@@ -215,7 +229,13 @@ export default function WalletScreen() {
                 return (
                   <View key={item.account} style={styles.legendItem}>
                     <View
-                      style={[styles.legendDot, { backgroundColor: segColor }]}
+                      style={[
+                        styles.legendDot,
+                        {
+                          backgroundColor: segColor,
+                          borderRadius: isChiikawa ? 999 : 1.5,
+                        },
+                      ]}
                     />
                     <Text
                       style={[styles.legendLabel, { color: colors.textSecondary }]}
@@ -270,7 +290,7 @@ function AccountDeckCard({
   customIcon,
   onPressAccount,
 }: AccountDeckCardProps) {
-  const { colors, isDark } = useAppTheme();
+  const { colors, isDark, isChiikawa, radius } = useAppTheme();
   const meta = getAccountMeta(item.account);
 
   const displayBalance = normalizeDisplayBalance(item.balance, baseCurrency);
@@ -295,16 +315,25 @@ function AccountDeckCard({
         {
           backgroundColor: colors.card,
           borderColor: colors.cardBorder,
-          borderWidth: 1,
+          borderRadius: radius.card,
+          borderWidth: isChiikawa ? 1.5 : 1,
           shadowColor: colors.shadow,
-          shadowOpacity: isDark ? 0.36 : 0.08,
+          shadowOpacity: isDark ? 0.36 : (isChiikawa ? 0.09 : 0.08),
+          shadowRadius: isChiikawa ? 14 : 10,
           marginTop: index === 0 ? 0 : 12,
         },
       ]}
       accessibilityLabel={`檢視 ${item.account} 交易明細，餘額 ${formatMoney(displayBalance, baseCurrency)}`}
     >
-      {/* Clipped Subtle Account Gradient & Top Neon Accent Strip */}
-      <View style={[StyleSheet.absoluteFill, styles.cardBgClip]} pointerEvents="none">
+      {/* Clipped Subtle Account Gradient & Top Accent Strip */}
+      <View
+        style={[
+          StyleSheet.absoluteFill,
+          styles.cardBgClip,
+          { borderRadius: radius.card },
+        ]}
+        pointerEvents="none"
+      >
         <Svg width="100%" height="100%" preserveAspectRatio="none">
           <Defs>
             <LinearGradient id={linearGradId} x1="0%" y1="0%" x2="100%" y2="100%">
@@ -333,6 +362,7 @@ function AccountDeckCard({
                 {
                   backgroundColor: meta.bgColor,
                   borderColor: `${meta.color}55`,
+                  borderRadius: isChiikawa ? 14 : HUD_RADIUS,
                 },
               ]}
             >
@@ -366,6 +396,7 @@ function AccountDeckCard({
                 {
                   backgroundColor: accentBgColor,
                   borderColor: `${accentColor}55`,
+                  borderRadius: isChiikawa ? 999 : 4,
                 },
               ]}
             >
@@ -376,11 +407,15 @@ function AccountDeckCard({
           </View>
         </View>
 
-        {/* Sharp Linear Asset Share Progress Bar */}
+        {/* Asset Share Progress Bar */}
         <View
           style={[
             styles.shareTrack,
-            { backgroundColor: colors.surfaceElevated },
+            {
+              backgroundColor: colors.surfaceElevated,
+              borderRadius: isChiikawa ? 999 : 2,
+              height: isChiikawa ? 7 : 5,
+            },
           ]}
         >
           <View
@@ -389,6 +424,7 @@ function AccountDeckCard({
               {
                 width: `${barWidthPct}%`,
                 backgroundColor: accentColor,
+                borderRadius: isChiikawa ? 999 : 2,
               },
             ]}
           />

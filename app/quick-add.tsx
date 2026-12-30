@@ -1,5 +1,5 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { X } from 'lucide-react-native';
+import { Trash2, X } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -25,7 +25,6 @@ import { HudReticle, MONO_FONT } from '../src/components/ui/HudReticle';
 import { SpringPressable } from '../src/components/ui/SpringPressable';
 import { SpringSegmentedControl } from '../src/components/ui/SpringSegmentedControl';
 import { useLedgerStore } from '../src/store/useLedgerStore';
-import { HUD_RADIUS, HUD_RADIUS_LG } from '../src/theme/colors';
 import { useAppTheme } from '../src/theme/ThemeContext';
 
 export default function QuickAddModalScreen() {
@@ -34,7 +33,7 @@ export default function QuickAddModalScreen() {
   const editId = typeof params.editId === 'string' ? params.editId : undefined;
   const initialModeParam: ModalMode = params.mode === 'ai' && !editId ? 'ai' : 'manual';
 
-  const { colors, isDark } = useAppTheme();
+  const { colors, isChiikawa, isFintech, showHudReticle, borderWidth, radius } = useAppTheme();
   const transactions = useLedgerStore((s) => s.transactions);
   const initialized = useLedgerStore((s) => s.initialized);
   const initialize = useLedgerStore((s) => s.initialize);
@@ -57,11 +56,25 @@ export default function QuickAddModalScreen() {
   }, [editId, transactions]);
 
   const [activeMode, setActiveMode] = useState<ModalMode>(initialModeParam);
+  const [visitedModes, setVisitedModes] = useState<Set<ModalMode>>(
+    () => new Set<ModalMode>([initialModeParam]),
+  );
   const [manualDirty, setManualDirty] = useState(false);
   const [aiDirty, setAiDirty] = useState(false);
+  const [canClearAiChat, setCanClearAiChat] = useState(false);
   const [discardConfirmVisible, setDiscardConfirmVisible] = useState(false);
 
   const aiViewRef = useRef<AiBookkeepChatViewHandle | null>(null);
+
+  const selectMode = useCallback((nextMode: ModalMode) => {
+    setActiveMode(nextMode);
+    setVisitedModes((prev) => {
+      if (prev.has(nextMode)) return prev;
+      const next = new Set(prev);
+      next.add(nextMode);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     if (!initialized) {
@@ -71,14 +84,14 @@ export default function QuickAddModalScreen() {
 
   useEffect(() => {
     if (editId) {
-      setActiveMode('manual');
+      selectMode('manual');
       setAiDirty(false);
     } else if (params.mode === 'ai') {
-      setActiveMode('ai');
+      selectMode('ai');
     } else if (params.mode === 'manual') {
-      setActiveMode('manual');
+      selectMode('manual');
     }
-  }, [editId, params.mode]);
+  }, [editId, params.mode, selectMode]);
 
   const closeModal = useCallback(() => {
     if (router.canGoBack()) {
@@ -105,6 +118,13 @@ export default function QuickAddModalScreen() {
     closeModal();
   }, [closeModal]);
 
+  const handleRequestClearAi = useCallback(() => {
+    aiViewRef.current?.requestClearChat();
+  }, []);
+
+  const isEditing = Boolean(editingTransaction || editId);
+  const showClearAction = activeMode === 'ai' && !editId;
+
   return (
     <SafeAreaView
       style={[styles.safeArea, { backgroundColor: colors.background }]}
@@ -115,7 +135,7 @@ export default function QuickAddModalScreen() {
         style={[styles.flex1, styles.transparentBg]}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        {/* Top Modal Header */}
+        {/* Single clean top modal header */}
         <View
           style={[
             styles.header,
@@ -130,80 +150,100 @@ export default function QuickAddModalScreen() {
               accessibilityRole="button"
               accessibilityLabel="關閉"
               style={[
-                styles.closeBtn,
+                styles.headerIconBtn,
                 {
                   backgroundColor: colors.chipBg,
                   borderColor: colors.border,
+                  borderRadius: isChiikawa ? 999 : radius.sm,
+                  borderWidth,
                 },
               ]}
             >
               <X size={18} color={colors.text} />
             </SpringPressable>
 
-            <View
-              style={[
-                styles.headerTitleBadge,
-                {
-                  backgroundColor:
-                    !editingTransaction && !editId && activeMode === 'ai'
-                      ? colors.accentBg
-                      : colors.primaryBg,
-                  borderColor:
-                    !editingTransaction && !editId && activeMode === 'ai'
-                      ? colors.accent
-                      : colors.primary,
-                },
-              ]}
-            >
-              <Text
+            <View style={styles.headerCenter}>
+              {isEditing ? (
+                <View
+                  style={[
+                    styles.headerTitleBadge,
+                    {
+                      backgroundColor: colors.primaryBg,
+                      borderColor: colors.primary,
+                      borderRadius: isChiikawa ? 999 : radius.sm,
+                      borderWidth,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.headerTitleText,
+                      (isChiikawa || isFintech) && styles.sansFont,
+                      { color: colors.primary },
+                    ]}
+                  >
+                    編輯紀錄
+                  </Text>
+                </View>
+              ) : (
+                <SpringSegmentedControl
+                  options={MODE_SEGMENT_OPTIONS}
+                  value={activeMode}
+                  onChange={selectMode}
+                  size="sm"
+                  style={styles.modeSegment}
+                  accessibilityLabel="記帳模式切換"
+                />
+              )}
+            </View>
+
+            {showClearAction ? (
+              <SpringPressable
+                disabled={!canClearAiChat}
+                onPress={handleRequestClearAi}
+                pressedScale={0.92}
+                haptic="light"
+                accessibilityRole="button"
+                accessibilityLabel="清除對話"
                 style={[
-                  styles.headerTitleText,
+                  styles.headerIconBtn,
                   {
-                    color:
-                      !editingTransaction && !editId && activeMode === 'ai'
-                        ? colors.accent
-                        : colors.primary,
+                    backgroundColor: colors.expenseBg,
+                    borderColor: colors.expense,
+                    borderRadius: isChiikawa ? 999 : radius.sm,
+                    borderWidth,
+                    opacity: canClearAiChat ? 1 : 0.4,
                   },
                 ]}
               >
-                {editingTransaction || editId ? '編輯紀錄' : '快速記帳'}
-              </Text>
-            </View>
-
-            <View style={styles.headerSpacer} />
+                <Trash2 size={17} color={colors.expense} />
+              </SpringPressable>
+            ) : (
+              <View style={styles.headerActionSpacer} />
+            )}
           </View>
-
-          {!editingTransaction && !editId ? (
-            <View style={styles.segmentRow}>
-              <SpringSegmentedControl
-                options={MODE_SEGMENT_OPTIONS}
-                value={activeMode}
-                onChange={setActiveMode}
-                size="sm"
-                style={styles.modeSegment}
-                accessibilityLabel="記帳模式切換"
-              />
-            </View>
-          ) : null}
         </View>
 
-        {/* Keep both views mounted when not editing so switching Manual <-> AI preserves typed state */}
-        <View style={activeMode === 'manual' ? styles.flex1 : styles.hidden}>
-          <ManualBookkeepView
-            editId={editId}
-            editingTransaction={editingTransaction}
-            isActive={activeMode === 'manual'}
-            onCloseModal={closeModal}
-            onDirtyChange={setManualDirty}
-          />
-        </View>
+        {/* Lazy-mount inactive mode on open; keep visited modes mounted to preserve typed state */}
+        {editId || visitedModes.has('manual') ? (
+          <View style={activeMode === 'manual' ? styles.flex1 : styles.hidden}>
+            <ManualBookkeepView
+              editId={editId}
+              editingTransaction={editingTransaction}
+              isActive={activeMode === 'manual'}
+              onCloseModal={closeModal}
+              onDirtyChange={setManualDirty}
+            />
+          </View>
+        ) : null}
 
-        {!editId ? (
+        {!editId && visitedModes.has('ai') ? (
           <View style={activeMode === 'ai' ? styles.flex1 : styles.hidden}>
             <AiBookkeepChatView
               ref={aiViewRef}
               isActive={activeMode === 'ai'}
               onDirtyChange={setAiDirty}
+              onClearStateChange={setCanClearAiChat}
             />
           </View>
         ) : null}
@@ -224,16 +264,24 @@ export default function QuickAddModalScreen() {
             style={[
               styles.modalCard,
               {
-                backgroundColor: isDark
-                  ? 'rgba(10, 15, 30, 0.94)'
-                  : 'rgba(255, 255, 255, 0.96)',
-                borderColor: colors.primary,
+                backgroundColor: colors.modalBg,
+                borderColor: isChiikawa ? colors.cardBorder : isFintech ? colors.border : colors.primary,
+                borderRadius: radius.card,
+                borderWidth,
               },
             ]}
             onPress={(e) => e.stopPropagation()}
           >
-            <HudReticle variant="primary" />
-            <Text style={[styles.modalTitle, { color: colors.text }]}>捨棄未儲存內容？</Text>
+            {showHudReticle ? <HudReticle variant="primary" /> : null}
+            <Text
+              style={[
+                styles.modalTitle,
+                (isChiikawa || isFintech) && styles.sansFont,
+                { color: colors.text },
+              ]}
+            >
+              捨棄未儲存內容？
+            </Text>
             <Text style={[styles.modalMessage, { color: colors.textSecondary }]}>
               目前尚有未儲存的編輯內容、未送出的文字、圖片或錄音，確定要離開嗎？（已產生的 AI 對話與草稿會自動保留）
             </Text>
@@ -247,10 +295,18 @@ export default function QuickAddModalScreen() {
                   {
                     backgroundColor: colors.chipBg,
                     borderColor: colors.border,
+                    borderRadius: radius.md,
+                    borderWidth,
                   },
                 ]}
               >
-                <Text style={[styles.modalBtnText, { color: colors.textSecondary }]}>
+                <Text
+                  style={[
+                    styles.modalBtnText,
+                    (isChiikawa || isFintech) && styles.sansFont,
+                    { color: colors.textSecondary },
+                  ]}
+                >
                   繼續編輯
                 </Text>
               </SpringPressable>
@@ -263,10 +319,20 @@ export default function QuickAddModalScreen() {
                   {
                     backgroundColor: colors.danger,
                     borderColor: colors.danger,
+                    borderRadius: radius.md,
+                    borderWidth,
                   },
                 ]}
               >
-                <Text style={[styles.modalBtnText, { color: '#FFFFFF' }]}>捨棄並離開</Text>
+                <Text
+                  style={[
+                    styles.modalBtnText,
+                    (isChiikawa || isFintech) && styles.sansFont,
+                    { color: '#FFFFFF' },
+                  ]}
+                >
+                  捨棄並離開
+                </Text>
               </SpringPressable>
             </View>
           </Pressable>
@@ -294,7 +360,6 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingBottom: 10,
     borderBottomWidth: 1,
-    gap: 10,
   },
   headerTopRow: {
     flexDirection: 'row',
@@ -302,35 +367,34 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
-  closeBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
+  headerIconBtn: {
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerSpacer: {
-    width: 36,
+  headerActionSpacer: {
+    width: 44,
+    height: 44,
+  },
+  headerCenter: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerTitleBadge: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
   },
   headerTitleText: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '700',
     fontFamily: MONO_FONT,
-    letterSpacing: 0.6,
-  },
-  segmentRow: {
-    alignItems: 'center',
+    letterSpacing: 0.4,
   },
   modeSegment: {
     width: '100%',
-    maxWidth: 360,
+    maxWidth: 320,
   },
   modalBackdrop: {
     flex: 1,
@@ -343,8 +407,6 @@ const styles = StyleSheet.create({
     position: 'relative',
     width: '100%',
     maxWidth: 360,
-    borderRadius: HUD_RADIUS_LG,
-    borderWidth: 1,
     padding: 20,
   },
   modalTitle: {
@@ -366,9 +428,8 @@ const styles = StyleSheet.create({
   modalBtn: {
     paddingHorizontal: 16,
     paddingVertical: 10,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
     minWidth: 88,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -376,5 +437,8 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     fontFamily: MONO_FONT,
+  },
+  sansFont: {
+    fontFamily: undefined,
   },
 });

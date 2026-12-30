@@ -1,6 +1,6 @@
 import React from 'react';
 import { Platform, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
-import { HUD_RADIUS, HUD_RETICLE_SIZE, HUD_RETICLE_WIDTH } from '../../theme/colors';
+import { HUD_RETICLE_SIZE, HUD_RETICLE_WIDTH } from '../../theme/colors';
 import { useAppTheme } from '../../theme/ThemeContext';
 
 export const MONO_FONT: string =
@@ -20,8 +20,11 @@ export function HudReticle({
   size = HUD_RETICLE_SIZE,
   thickness = HUD_RETICLE_WIDTH,
   inset = 0,
-}: HudReticleProps): JSX.Element {
-  const { colors } = useAppTheme();
+}: HudReticleProps): JSX.Element | null {
+  const { colors, showHudReticle } = useAppTheme();
+  if (!showHudReticle) {
+    return null;
+  }
   const reticleColor = color ?? (variant === 'accent' ? colors.accent : colors.primary);
 
   const cornerBase: ViewStyle = {
@@ -104,17 +107,54 @@ export function HudCard({
   style,
   reticleSize = HUD_RETICLE_SIZE,
 }: HudCardProps): JSX.Element {
-  const { colors, isDark } = useAppTheme();
+  const {
+    colors,
+    isDark,
+    isFintech,
+    isCyberpunk,
+    isChiikawa,
+    showHudReticle,
+    borderWidth,
+    radius,
+  } = useAppTheme();
 
-  const glowStyle: ViewStyle | undefined = glow
+  const glowStyle: ViewStyle | undefined = isChiikawa
     ? {
-        shadowColor: variant === 'accent' ? colors.accent : colors.primary,
-        shadowOffset: { width: 0, height: 0 },
-        shadowOpacity: isDark ? 0.35 : 0.2,
-        shadowRadius: 10,
+        shadowColor: colors.shadow,
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: isDark ? 0.34 : 0.11,
+        shadowRadius: 14,
         elevation: 4,
       }
-    : undefined;
+    : isFintech
+      ? {
+          shadowColor: colors.shadow,
+          shadowOffset: { width: 0, height: 2 },
+          shadowOpacity: isDark ? 0.24 : 0.06,
+          shadowRadius: 8,
+          elevation: 2,
+        }
+      : isCyberpunk && glow
+        ? {
+            shadowColor: variant === 'accent' ? colors.accent : colors.primary,
+            shadowOffset: { width: 0, height: 0 },
+            shadowOpacity: isDark ? 0.35 : 0.2,
+            shadowRadius: 10,
+            elevation: 4,
+          }
+        : undefined;
+
+  const borderColor = isChiikawa
+    ? variant === 'accent'
+      ? colors.accentGlow
+      : colors.cardBorder
+    : isCyberpunk
+      ? variant === 'accent'
+        ? colors.accent
+        : colors.cardBorder
+      : variant === 'accent'
+        ? colors.border
+        : colors.cardBorder;
 
   return (
     <View
@@ -122,13 +162,17 @@ export function HudCard({
         styles.card,
         {
           backgroundColor: colors.card,
-          borderColor: variant === 'accent' ? colors.accent : colors.cardBorder,
+          borderRadius: radius.card,
+          borderWidth,
+          borderColor,
         },
         glowStyle,
         style,
       ]}
     >
-      {variant !== 'none' ? <HudReticle variant={variant} size={reticleSize} /> : null}
+      {showHudReticle && variant !== 'none' ? (
+        <HudReticle variant={variant} size={reticleSize} />
+      ) : null}
       {children}
     </View>
   );
@@ -141,7 +185,5 @@ const styles = StyleSheet.create({
   },
   card: {
     position: 'relative',
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
   },
 });

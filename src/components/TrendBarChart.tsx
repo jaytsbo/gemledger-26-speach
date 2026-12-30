@@ -64,7 +64,7 @@ export function TrendBarChart({
   embedded = false,
   chartWidth,
 }: TrendBarChartProps) {
-  const { colors, isDark } = useAppTheme();
+  const { colors, isDark, isChiikawa, radius } = useAppTheme();
   const useNative = Platform.OS !== 'web';
   const [measuredWidth, setMeasuredWidth] = useState(320);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -248,6 +248,9 @@ export function TrendBarChart({
     isSingleDay ? '當日' : granularity === 'day' ? '按日' : '按月'
   }`;
 
+  const barRadius = isChiikawa ? Math.min(5, barWidth / 2) : 2;
+  const chartFontFamily = isChiikawa ? undefined : MONO_FONT;
+
   return (
     <View
       style={
@@ -257,11 +260,17 @@ export function TrendBarChart({
               styles.card,
               {
                 backgroundColor: colors.card,
-                borderColor: isDark ? 'rgba(139, 92, 246, 0.50)' : colors.accent,
-                shadowColor: colors.accent,
-                shadowOffset: { width: 0, height: 0 },
-                shadowOpacity: isDark ? 0.28 : 0.1,
-                shadowRadius: 16,
+                borderRadius: isChiikawa ? radius.card : HUD_RADIUS_LG,
+                borderWidth: isChiikawa ? 1.5 : 1,
+                borderColor: isChiikawa
+                  ? colors.cardBorder
+                  : isDark
+                    ? 'rgba(139, 92, 246, 0.50)'
+                    : colors.accent,
+                shadowColor: isChiikawa ? colors.shadow : colors.accent,
+                shadowOffset: { width: 0, height: isChiikawa ? 6 : 0 },
+                shadowOpacity: isChiikawa ? (isDark ? 0.32 : 0.11) : isDark ? 0.28 : 0.1,
+                shadowRadius: isChiikawa ? 14 : 16,
                 elevation: 4,
               },
             ]
@@ -270,25 +279,29 @@ export function TrendBarChart({
     >
       {!embedded ? (
         <>
-          {/* Clipped Nebula Violet Background Radial Glow & Top 2px Violet Accent Strip */}
-          <View style={[StyleSheet.absoluteFill, styles.cardBgClip]} pointerEvents="none">
-            <Svg width="100%" height="100%" preserveAspectRatio="none">
-              <Defs>
-                <RadialGradient id="trendVioletGlow" cx="50%" cy="50%" r="50%">
-                  <Stop offset="0%" stopColor="#8B5CF6" stopOpacity={0.15} />
-                  <Stop offset="100%" stopColor="#8B5CF6" stopOpacity={0} />
-                </RadialGradient>
-              </Defs>
-              <Circle cx="90%" cy="16%" r="120" fill="url(#trendVioletGlow)" />
-            </Svg>
-            <View style={[styles.topAccentStrip, { backgroundColor: colors.accent }]} />
-          </View>
+          {/* Clipped Nebula Violet Background Radial Glow & Top 2px Violet Accent Strip (Cyberpunk only) */}
+          {!isChiikawa ? (
+            <View style={[StyleSheet.absoluteFill, styles.cardBgClip]} pointerEvents="none">
+              <Svg width="100%" height="100%" preserveAspectRatio="none">
+                <Defs>
+                  <RadialGradient id="trendVioletGlow" cx="50%" cy="50%" r="50%">
+                    <Stop offset="0%" stopColor="#8B5CF6" stopOpacity={0.15} />
+                    <Stop offset="100%" stopColor="#8B5CF6" stopOpacity={0} />
+                  </RadialGradient>
+                </Defs>
+                <Circle cx="90%" cy="16%" r="120" fill="url(#trendVioletGlow)" />
+              </Svg>
+              <View style={[styles.topAccentStrip, { backgroundColor: colors.accent }]} />
+            </View>
+          ) : null}
 
           <HudReticle variant="accent" />
 
           {/* Header */}
           <View style={styles.headerRow}>
-            <Text style={[styles.title, { color: colors.text }]}>{titleText}</Text>
+            <Text style={[styles.title, isChiikawa && styles.sansFont, { color: colors.text }]}>
+              {titleText}
+            </Text>
 
             {onSwipePrev ? (
               <Pressable
@@ -299,6 +312,7 @@ export function TrendBarChart({
                   {
                     backgroundColor: colors.surfaceElevated,
                     borderColor: colors.cardBorder,
+                    borderRadius: isChiikawa ? radius.sm : HUD_RADIUS,
                     opacity: pressed ? 0.7 : 1,
                   },
                 ]}
@@ -324,12 +338,17 @@ export function TrendBarChart({
               {
                 backgroundColor: colors.primaryBg,
                 borderColor: colors.primary,
+                borderRadius: isChiikawa ? 999 : HUD_RADIUS,
               },
             ]}
           >
             <Text
               numberOfLines={1}
-              style={[styles.filterChipText, { color: colors.primary }]}
+              style={[
+                styles.filterChipText,
+                isChiikawa && styles.sansFont,
+                { color: colors.primary },
+              ]}
             >
               篩選 · {filterLabel}
             </Text>
@@ -342,14 +361,36 @@ export function TrendBarChart({
       <View style={styles.legendBar}>
         <View style={styles.legendGroup}>
           <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: colors.income }]} />
-            <Text style={[styles.legendLabel, { color: colors.textSecondary }]}>
+            <View
+              style={[
+                styles.legendDot,
+                { backgroundColor: colors.income, borderRadius: isChiikawa ? 4 : 2 },
+              ]}
+            />
+            <Text
+              style={[
+                styles.legendLabel,
+                isChiikawa && styles.sansFont,
+                { color: colors.textSecondary },
+              ]}
+            >
               收入
             </Text>
           </View>
           <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: colors.expense }]} />
-            <Text style={[styles.legendLabel, { color: colors.textSecondary }]}>
+            <View
+              style={[
+                styles.legendDot,
+                { backgroundColor: colors.expense, borderRadius: isChiikawa ? 4 : 2 },
+              ]}
+            />
+            <Text
+              style={[
+                styles.legendLabel,
+                isChiikawa && styles.sansFont,
+                { color: colors.textSecondary },
+              ]}
+            >
               支出
             </Text>
           </View>
@@ -360,11 +401,18 @@ export function TrendBarChart({
               styles.activePeriodPill,
               {
                 backgroundColor: colors.primaryBg,
-                borderColor: colors.primary,
+                borderColor: isChiikawa ? colors.primaryGlow : colors.primary,
+                borderRadius: isChiikawa ? 999 : 4,
               },
             ]}
           >
-            <Text style={[styles.activePeriodBadge, { color: colors.primary }]}>
+            <Text
+              style={[
+                styles.activePeriodBadge,
+                isChiikawa && styles.sansFont,
+                { color: colors.primary },
+              ]}
+            >
               {activePoint.key}
             </Text>
           </View>
@@ -376,38 +424,79 @@ export function TrendBarChart({
         <View
           style={[
             styles.inspectorStrip,
-            { backgroundColor: colors.surfaceElevated, borderColor: colors.cardBorder },
+            {
+              backgroundColor: isChiikawa ? colors.bubbleBg : colors.surfaceElevated,
+              borderColor: isChiikawa ? colors.bubbleBorder : colors.cardBorder,
+              borderRadius: isChiikawa ? radius.sm : HUD_RADIUS,
+            },
           ]}
         >
           <View style={styles.inspectorCol}>
-            <Text style={[styles.inspectorLabel, { color: colors.textMuted }]}>
+            <Text
+              style={[
+                styles.inspectorLabel,
+                isChiikawa && styles.sansFont,
+                { color: colors.textMuted },
+              ]}
+            >
               收入
             </Text>
-            <Text style={[styles.inspectorVal, { color: colors.income }]}>
+            <Text
+              style={[
+                styles.inspectorVal,
+                isChiikawa && styles.sansFont,
+                { color: colors.income },
+              ]}
+            >
               +{formatMoney(activePoint.income, baseCurrency)}
             </Text>
           </View>
           <View
-            style={[styles.inspectorDivider, { backgroundColor: colors.cardBorder }]}
+            style={[
+              styles.inspectorDivider,
+              { backgroundColor: isChiikawa ? colors.bubbleBorder : colors.cardBorder },
+            ]}
           />
           <View style={styles.inspectorCol}>
-            <Text style={[styles.inspectorLabel, { color: colors.textMuted }]}>
+            <Text
+              style={[
+                styles.inspectorLabel,
+                isChiikawa && styles.sansFont,
+                { color: colors.textMuted },
+              ]}
+            >
               支出
             </Text>
-            <Text style={[styles.inspectorVal, { color: colors.expense }]}>
+            <Text
+              style={[
+                styles.inspectorVal,
+                isChiikawa && styles.sansFont,
+                { color: colors.expense },
+              ]}
+            >
               -{formatMoney(activePoint.expense, baseCurrency)}
             </Text>
           </View>
           <View
-            style={[styles.inspectorDivider, { backgroundColor: colors.cardBorder }]}
+            style={[
+              styles.inspectorDivider,
+              { backgroundColor: isChiikawa ? colors.bubbleBorder : colors.cardBorder },
+            ]}
           />
           <View style={styles.inspectorCol}>
-            <Text style={[styles.inspectorLabel, { color: colors.textMuted }]}>
+            <Text
+              style={[
+                styles.inspectorLabel,
+                isChiikawa && styles.sansFont,
+                { color: colors.textMuted },
+              ]}
+            >
               淨流
             </Text>
             <Text
               style={[
                 styles.inspectorVal,
+                isChiikawa && styles.sansFont,
                 { color: activePoint.net >= 0 ? colors.income : colors.expense },
               ]}
             >
@@ -420,7 +509,13 @@ export function TrendBarChart({
 
       {data.length === 0 ? (
         <View style={styles.emptyBox}>
-          <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+          <Text
+            style={[
+              styles.emptyText,
+              isChiikawa && styles.sansFont,
+              { color: colors.textMuted },
+            ]}
+          >
             此區間尚無可繪製的收支趨勢紀錄
           </Text>
         </View>
@@ -435,7 +530,7 @@ export function TrendBarChart({
                 y={tick.y + 4}
                 fontSize={10}
                 fontWeight="600"
-                fontFamily={MONO_FONT}
+                fontFamily={chartFontFamily}
                 fill={colors.textMuted}
                 textAnchor="end"
               >
@@ -478,7 +573,7 @@ export function TrendBarChart({
                 </LinearGradient>
               </Defs>
 
-              {/* Tactical Grid Lines */}
+              {/* Grid Lines */}
               {yTicks.map((tick) => (
                 <Line
                   key={tick.ratio}
@@ -487,14 +582,18 @@ export function TrendBarChart({
                   x2={plotWidth}
                   y2={tick.y}
                   stroke={
-                    tick.ratio === 0
-                      ? colors.cardBorder
-                      : isDark
-                        ? colors.gridLine
-                        : colors.divider
+                    isChiikawa
+                      ? colors.gridLine
+                      : tick.ratio === 0
+                        ? colors.cardBorder
+                        : isDark
+                          ? colors.gridLine
+                          : colors.divider
                   }
                   strokeWidth={1}
-                  strokeDasharray={tick.ratio === 0 ? undefined : '3,3'}
+                  strokeDasharray={
+                    tick.ratio === 0 ? undefined : isChiikawa ? '4 4' : '3,3'
+                  }
                 />
               ))}
 
@@ -506,26 +605,28 @@ export function TrendBarChart({
                     y={paddingTop}
                     width={Math.min(activeBucketWidth, plotWidth)}
                     height={plotHeight}
-                    rx={3}
-                    ry={3}
+                    rx={isChiikawa ? 8 : 3}
+                    ry={isChiikawa ? 8 : 3}
                     fill={colors.primaryBg}
-                    stroke={colors.primary}
+                    stroke={isChiikawa ? colors.primaryGlow : colors.primary}
                     strokeWidth={1}
-                    strokeOpacity={0.45}
+                    strokeOpacity={isChiikawa ? 0.6 : 0.45}
                   />
-                  <Rect
-                    x={Math.max(0, activePlotPoint.x - activeBucketWidth / 2)}
-                    y={paddingTop}
-                    width={Math.min(activeBucketWidth, plotWidth)}
-                    height={2.5}
-                    rx={1}
-                    ry={1}
-                    fill={colors.primary}
-                  />
+                  {!isChiikawa ? (
+                    <Rect
+                      x={Math.max(0, activePlotPoint.x - activeBucketWidth / 2)}
+                      y={paddingTop}
+                      width={Math.min(activeBucketWidth, plotWidth)}
+                      height={2.5}
+                      rx={1}
+                      ry={1}
+                      fill={colors.primary}
+                    />
+                  ) : null}
                 </>
               ) : null}
 
-              {/* Tactical Dual Bars (Income & Expense) */}
+              {/* Dual Bars (Income & Expense) */}
               {plotPoints.map((p) => {
                 const isSelected = activePlotPoint?.index === p.index;
                 const barOpacity = isSelected ? 1 : 0.72;
@@ -540,8 +641,8 @@ export function TrendBarChart({
                         y={p.incomeY}
                         width={barWidth}
                         height={p.incomeHeight}
-                        rx={2}
-                        ry={2}
+                        rx={barRadius}
+                        ry={barRadius}
                         fill="url(#incomeBarGrad)"
                         opacity={barOpacity}
                       />
@@ -552,8 +653,8 @@ export function TrendBarChart({
                         y={p.expenseY}
                         width={barWidth}
                         height={p.expenseHeight}
-                        rx={2}
-                        ry={2}
+                        rx={barRadius}
+                        ry={barRadius}
                         fill="url(#expenseBarGrad)"
                         opacity={barOpacity}
                       />
@@ -583,7 +684,7 @@ export function TrendBarChart({
                     y={chartHeight - 10}
                     fontSize={10}
                     fontWeight={isSelected ? '700' : '500'}
-                    fontFamily={MONO_FONT}
+                    fontFamily={chartFontFamily}
                     fill={isSelected ? colors.primary : colors.textMuted}
                     textAnchor={anchor}
                   >
@@ -742,5 +843,8 @@ const styles = StyleSheet.create({
     fontFamily: MONO_FONT,
     fontSize: 12,
     fontWeight: '600',
+  },
+  sansFont: {
+    fontFamily: undefined,
   },
 });
