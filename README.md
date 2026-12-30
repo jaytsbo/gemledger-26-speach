@@ -1,6 +1,6 @@
-# 📊 GemLedger-26 Mobile (v2.1.6) ── Local-First 跨平台多幣別 AI 智慧記帳系統
+# 📊 GemLedger-26 Mobile (v2.2.0) ── Local-First 跨平台多幣別 AI 智慧記帳系統
 
-[![Version](https://img.shields.io/badge/Version-v2.1.6-047857.svg)](https://github.com/jaytsbo/gemledger-26-speach)
+[![Version](https://img.shields.io/badge/Version-v2.2.0-047857.svg)](https://github.com/jaytsbo/gemledger-26-speach)
 [![Live Demo](https://img.shields.io/badge/Live_Demo-gemledger--26.pages.dev-22c55e?logo=cloudflare&logoColor=white)](https://gemledger-26.pages.dev/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-0f766e.svg)](https://opensource.org/licenses/MIT)
 [![Expo SDK 52](https://img.shields.io/badge/Expo_SDK_52-000020?logo=expo&logoColor=white)](https://expo.dev/)
@@ -19,69 +19,59 @@
 | 🏠 總覽首頁 (`Overview`) | 🎯 月度預算 (`Budget`) | 📈 統計分析 (`Analytics`) |
 | :---: | :---: | :---: |
 | <img src="./docs/images/app_overview.png" alt="總覽首頁" width="250" /> | <img src="./docs/images/app_budget.png" alt="月度預算" width="250" /> | <img src="./docs/images/app_analytics.png" alt="統計分析" width="250" /> |
-| **高對比跨幣別淨資產看板**、即時匯率同步、關鍵字搜尋與時間/帳戶/分類篩選（有篩選時才顯示重置鈕） | **月度總預算上限與分類配額**、安全/警示/超支狀態追蹤與快速設定精靈 | **SVG 甜甜圈結構圖 (`DonutChart`)**、收支趨勢圖、分類/帳戶維度切換與排行占比 |
+| **雙頁 Hero（跨幣別淨資產 ↔ 今日可花費 Safe-to-Spend）**、收合搜尋、`#標籤`/專案/待收回代墊篩選 | **月度總預算上限與分類配額**、安全/警示/超支狀態與情境化空狀態引導 | **SVG 甜甜圈結構圖 (`DonutChart`)**、收支趨勢圖、分類/帳戶維度與 `#標籤`/專案支出統計 |
 
 ### 2. 帳戶錢包、極速記帳、AI 智慧記帳與系統設定
 
 | 👛 帳戶錢包 (`Wallet`) | ⚡ 極速記帳 (`Manual Quick Add`) | ✨ AI 智慧記帳 (`Gemini AI Bookkeep`) |
 | :---: | :---: | :---: |
 | <img src="./docs/images/app_wallet.png" alt="帳戶錢包" width="250" /> | <img src="./docs/images/app_quick_add_manual.png" alt="極速記帳" width="250" /> | <img src="./docs/images/app_quick_add_ai.png" alt="AI 智慧記帳" width="250" /> |
-| **資產分佈色條**、自訂帳戶圖示、折算基準幣別餘額與資產占比進度條 | **單排精簡 Header + 計算機鍵盤**、11 國幣別即時換算、成對內部轉帳與連續記帳 | **獨立輸入框防卡頓 + 骨架載入卡**、多模態解析、單筆隱藏冗餘批次寫入鈕 |
+| **資產分佈色條**、自訂帳戶圖示、折算基準幣別餘額與資產占比進度條 | **單排精簡 Header + 計算機鍵盤**、拆帳編輯、`#Tags`/專案選取與成對內部轉帳 | **獨立輸入框防卡頓 + 骨架卡 + 5 秒 Undo 自動入帳**、支援多模態與標籤/拆帳辨識 |
 
 ### 3. 三主題切換與奶油吉伊卡哇陪伴模式
 
 | ⚙️ 系統設定 (`Settings`) | 🧸 吉伊卡哇陪伴主題 (`Chiikawa`) |
 | :---: | :---: |
 | <img src="./docs/images/app_settings.png" alt="系統設定" width="250" /> | <img src="./docs/images/app_overview_chiikawa.png" alt="吉伊卡哇陪伴主題" width="250" /> |
-| **三主題色塊切換器**（`Fintech` / `Cyberpunk` / `Chiikawa`）、本位幣別、帳戶/分類級聯管理與備份匯出 | **保留原版吉祥物角色、暖雲背景、對話氣泡、餵食互動與星星收集獎勵**（並強化淺色深可可字與深色輔助字對比） |
+| **三主題切換**、AI 自動入帳、固定收支、專案帳本與 **Cloudflare E2E 雲端同步 / 發票載具** | **保留原版吉祥物角色、暖雲背景、對話氣泡、餵食互動與星星收集獎勵**（並強化淺色深可可字與深色輔助字對比） |
 
 ---
 
-## 一、 專案背景與 v2.1.6 升級亮點
+## 一、 v2.2.0 現代化升級亮點（Phase A–D 全數落地）
 
-**GemLedger-26** 原為基於 Google Apps Script + Google Sheets 的無伺服器記帳系統（原始碼已完整歸檔於 [`legacy-gas/`](./legacy-gas/)）。目前為 **Local-First 原生行動優先架構（React Native 0.76 + Expo SDK 52 + Expo Router v4 + `expo-sqlite` + Gemini 3.5/3.6 Direct Multi-Modal Engine）**，一套程式碼同時支援 **Android APK、iOS 與 Web (Cloudflare Pages)**：
+**GemLedger-26** 原為基於 Google Apps Script + Google Sheets 的無伺服器記帳系統（原始碼歸檔於 [`legacy-gas/`](./legacy-gas/)）。目前為 **Local-First 原生行動優先架構（React Native 0.76 + Expo SDK 52 + Expo Router v4 + `expo-sqlite` + Gemini 3.5/3.6 Direct Multi-Modal Engine）**，一套程式碼同時支援 **Android APK、iOS 與 Web (Cloudflare Pages)**：
 
 1. **三主題視覺系統 (`Fintech` 新預設 + 舊主題原魂保留)**：
-   - **現代簡約 Fintech（預設）**：零背景粒子、零 HUD 準心框、純白/深炭灰高對比卡片＋翡翠綠重點色、`tabular-nums` 等寬數字對齊，開放日常大眾零壓迫使用。
-   - **賽博霓虹 Cyberpunk**：完整保留動態極光神經網路 (`CyberNeuralBackground`)、HUD 準心邊框 (`HudReticle`) 與 AI 模型徽章，僅改善淺色不透明白卡與深色邊框可讀性。
-   - **奶油吉伊卡哇 Chiikawa**：完整保留暖雲背景 (`ChiikawaWarmBackground`)、角色吉祥物 (`ChiikawaCharacterSprite`)、對話氣泡、餵食互動與記帳星星獎勵，並修正淺色 Hero 深可可文字 (`#3E2718`) 與深色輔助文字 (`#B89F8B`) 對比度。
-2. **AI 記帳效能重構與精簡 UX**：
-   - 拆離輸入框 State 至獨立 `React.memo` 元件 (`AiComposerBar`)，打字時不再重繪歷史對話與草稿卡；`AIDraftCard` 同步包裹 `React.memo`。
-   - `app/quick-add.tsx` Header 壓縮為單排 `[X] [極速 | AI] [清除]`，並以 `visitedModes` 懶掛載非當前模式（切換後仍保留輸入草稿）。
-   - 解析中顯示等高骨架卡 (`AiSkeletonDraftCard`，支援 `accessibilityLiveRegion` / `aria-busy` 與 reduced-motion)；範例膠囊僅於空對話顯示；`一鍵全部寫入` 僅於 `>= 2` 筆未寫入草稿時出現。
-3. **全新月度預算管理 (`app/(tabs)/budget.tsx`)**：
-   - 支援月度總預算上限、各分類預設預算與單月覆寫、批次設定精靈 (`BatchBudgetSetupModal`)、警示/超支狀態與即時預算提示吐司 (`BudgetAlertToast`)。
-4. **資料主權完全本地化 (Local-First) 與三層模型級聯**：
-   - 所有交易、自訂帳戶/分類、預算設定、匯率快取與 AI 對話草稿皆優先儲存於裝置本機 SQLite（Web/Node 自動切換 `localStorage`），零延遲讀寫、離線可用。
-   - 直連 Google Gemini `v1beta` 多模態端點，內建三層模型級聯 (`gemini-3.5-flash-lite` $\rightarrow$ `gemini-3.6-flash` $\rightarrow$ `gemini-3.5-flash`) 與離線規則備援引擎 (`fallbackParseTransaction`)。
+   - **現代簡約 Fintech（預設）**：零背景粒子、零 HUD 準心框、純白/深炭灰高對比卡片＋翡翠綠重點色、`tabular-nums` 等寬數字對齊。
+   - **賽博霓虹 Cyberpunk**：完整保留動態極光神經網路 (`CyberNeuralBackground`)、HUD 準心邊框 (`HudReticle`) 與 AI 模型徽章（優化淺色白卡與深色邊框可讀性）。
+   - **奶油吉伊卡哇 Chiikawa**：完整保留暖雲背景、角色吉祥物、對話氣泡、餵食互動與星星獎勵（強化淺色深可可字 `#3E2718` 與深色輔助字 `#B89F8B` 對比）。
+2. **Phase A — 每日 UX 體感升級**：
+   - **雙頁 Safe-to-Spend Hero (`NetWorthHeroCard` + `safeToSpend.ts`)**：支援左右滑動＋顯式切換鈕，第 1 頁看跨幣別淨資產，第 2 頁看「今日可花費額度（剩餘預算 ÷ 剩餘天數）」與進度條。
+   - **單手收合搜尋（Thumb Zone）**：搜尋列預設收合，由頂部 44×44 搜尋鈕切換（不搶 `RefreshControl` 下拉更新）。
+   - **情境化空狀態引導 (`EmptyStateCard`)**：預算與統計頁提供清晰引導 CTA 與一鍵載入範例資料。
+   - **AI 漸進式信任 Auto-Commit + 5 秒 Undo (`aiAutoCommit.ts` + `AutoCommitUndoBar`)**：預設關閉；開啟後僅「單筆 ＋ 非離線降級 ＋ 欄位齊全 ＋ ≤ 可調上限（預設 `NT$1,000`）」自動入帳並附 5 秒倒數撤銷條。
+3. **Phase B — 自動化與多維記帳引擎**：
+   - **多維標籤 (`#Tags`) 與專案帳本 (`ProjectLedger`)**：SQLite 冪等 `ALTER TABLE` 遷移擴充可選欄位（完全相容舊帳本與 CSV），分析頁自動顯示標籤/專案支出統計並支援點擊篩選。
+   - **單筆交易拆帳與代墊沖銷 (`SplitTransactionSheet` + `reimbursement.ts`)**：支援 2+ 筆拆帳、均分、即時平衡檢核、`待收回` 代墊標記與一鍵 `標記收回` 產生配對 `代墊回收` 紀錄。
+   - **固定收支／訂閱與分期引擎 (`app/recurring.tsx` + `recurringEngine.ts`)**：支援週/月/年、`自動入帳` vs `推播待確認草稿`、分期期數進度條與達標自動停用，App 啟動時冪等補跑。
+4. **Phase C — Cloudflare Workers + D1 E2E 同步與雲端發票 CSV**：
+   - **獨立 Worker 後端 ([`workers/gemledger-sync/`](./workers/gemledger-sync/))**：提供 Email Magic Link / Google OAuth JWT、樂觀鎖防覆蓋同步（衝突回傳 `conflicts[]` 供前端雙留）、以及 **Cloudflare Email Routing `email()` handler** 解析財政部每月明細 CSV（`M/D` 行格式）並以 `invoiceNo` 嚴格去重。
+   - **客戶端 E2E 加密 (`e2eCrypto.ts` + `cloudSyncService.ts` + `CloudSyncModal.tsx`)**：純 Web Crypto PBKDF2-SHA256 (100k) + AES-256-GCM（Passphrase 永不離開裝置），並排衝突選擇（保留本機 / 保留雲端 / 兩筆都保留）與發票 CSV 匯入 (`invoiceCsv.ts` + `csvImport.ts`)。
+5. **Phase D — Android 原生快捷入口與 Deep Link**：
+   - **Deep Link (`deepLink.ts`)**：支援 `gemledger://quick-add?mode=ai&voice=1` 自動切至 AI 並啟動語音錄音（同時相容 iOS Shortcuts）。
+   - **Android Config Plugin ([`plugins/withAndroidQuickWidgets.js`](./plugins/withAndroidQuickWidgets.js) + `widgetBridge.ts`)**：自動產生並註冊 Kotlin **4×2 Safe-to-Spend 桌面小工具** 與 **Quick Settings 下拉語音快捷磚**。
 
 ---
 
 ## 二、 核心功能模組
 
-### 1. 總覽首頁與跨幣別淨資產看板 ([`app/(tabs)/index.tsx`](./app/(tabs)/index.tsx))
-- **淨資產總覽卡 ([`NetWorthHeroCard`](./src/components/NetWorthHeroCard.tsx))**：採用 `tabular-nums` 等寬數字排版，整合 11 國幣別自動折算 (`TWD`, `USD`, `JPY`, `EUR`, `KRW`, `GBP`, `CNY`, `HKD`, `SGD`, `THB`, `AUD`) 與即時匯率更新。
-- **完整查詢與日期分組明細**：保留關鍵字即時搜尋、時間（近兩日 / 年 / 月 / 日）、帳戶、分類篩選與下拉更新（`重置篩選` 僅在套用篩選時顯示）；Web 寬螢幕自動置中限寬 (`maxWidth: 960`)。
-
-### 2. 月度預算管理 ([`app/(tabs)/budget.tsx`](./app/(tabs)/budget.tsx))
-- **預算總覽與分類額度**：整合 [`BudgetHeroCard`](./src/components/budget/BudgetHeroCard.tsx)、[`CategoryBudgetCard`](./src/components/budget/CategoryBudgetCard.tsx)、[`CategoryBudgetEditSheet`](./src/components/budget/CategoryBudgetEditSheet.tsx) 與 [`BatchBudgetSetupModal`](./src/components/budget/BatchBudgetSetupModal.tsx)，記帳觸及警示/超支門檻時彈出 [`BudgetAlertToast`](./src/components/budget/BudgetAlertToast.tsx)。
-
-### 3. 互動式財務分析儀表板 ([`app/(tabs)/analytics.tsx`](./app/(tabs)/analytics.tsx))
-- **精準財務口徑 (`computeKPIStats`)**：計算「實質總收入」、「本期純支出」與淨現金流時自動排除 `初始資產`、`內部轉帳` 與 `代墊款`。
-- **SVG 互動式雙圖表**：[`DonutChart`](./src/components/DonutChart.tsx)（支出/收入 × 分類/帳戶四象限切換）與 [`TrendBarChart`](./src/components/TrendBarChart.tsx)（按月/按年趨勢長條圖）。
-
-### 4. 帳戶錢包視圖 ([`app/(tabs)/wallet.tsx`](./app/(tabs)/wallet.tsx))
-- **資產分佈橫條與自訂帳戶卡片**：呈現正資產帳戶資金配置權重，折算基準幣別餘額與佔比進度條，點擊帳戶卡可直接跳轉首頁並套用該帳戶篩選。
-
-### 5. 極速記帳與 Gemini AI 智慧記帳 ([`app/quick-add.tsx`](./app/quick-add.tsx))
-- **⚡ 極速記帳模式 ([`ManualBookkeepView`](./src/components/quick-add/ManualBookkeepView.tsx))**：整合 [`CalculatorKeypad`](./src/components/CalculatorKeypad.tsx)（支援 `120+45` 行內算式求值）、11 幣別即時折算預覽與成對內部轉帳寫入。
-- **✨ AI 智慧記帳模式 ([`AiBookkeepChatView`](./src/components/quick-add/AiBookkeepChatView.tsx))**：
-  - **多模態輸入**：自然語言文字、**麥克風語音錄音 (`voiceRecorder.ts`)** 與 **相機／相簿收據壓縮辨識 (`mediaCompressor.ts`)**。
-  - **流暢草稿確認 ([`AiComposerBar`](./src/components/quick-add/AiComposerBar.tsx) / [`AiSkeletonDraftCard`](./src/components/quick-add/AiSkeletonDraftCard.tsx) / [`AIDraftCard`](./src/components/AIDraftCard.tsx))**：輸入防卡頓、等高骨架載入、微調/單筆確認，以及 `>= 2` 筆草稿時的「一鍵全部寫入」。
-
-### 6. 系統設定與資料可攜性 ([`app/settings.tsx`](./app/settings.tsx))
-- 由各分頁右上角 [`SettingsGearButton`](./src/components/ui/SettingsGearButton.tsx) 進入。
-- 提供 **三主題色塊切換**、淺深色切換、Chiikawa 吉祥物挑選、本位幣別與匯率 ([`CurrencyFxModal`](./src/components/settings/CurrencyFxModal.tsx))、帳戶/分類級聯管理、個人 Gemini API Key（原生端加密儲存於 `SecureStore`）及 CSV/JSON 匯入匯出備份。
+- **總覽首頁 ([`app/(tabs)/index.tsx`](./app/(tabs)/index.tsx))**：雙頁 Safe-to-Spend Hero、收合搜尋、`時間 / 帳戶 / 分類 / 專案 / 待收回代墊 / #tag` 篩選膠囊、按日 `SectionList` 時間軸與一鍵沖銷代墊。
+- **月度預算 ([`app/(tabs)/budget.tsx`](./app/(tabs)/budget.tsx))**：月度總上限、分類額度/覆寫、批次精靈、超支提醒吐司與空狀態引導。
+- **統計分析 ([`app/(tabs)/analytics.tsx`](./app/(tabs)/analytics.tsx))**：排除 `初始資產`/`內部轉帳`/`代墊款` 的精準財務口徑、互動式 `DonutChart` + `TrendBarChart` 與 `#標籤與專案支出` 統計。
+- **帳戶錢包 ([`app/(tabs)/wallet.tsx`](./app/(tabs)/wallet.tsx))**：資產分佈色條與多幣別折算餘額卡片。
+- **快速記帳 ([`app/quick-add.tsx`](./app/quick-add.tsx))**：單排 Header、懶掛載、四則計算機、拆帳/標籤/專案、獨立 `AiComposerBar` 防卡頓、等高 `AiSkeletonDraftCard`、5 秒 `AutoCommitUndoBar` 與 `voice=1` Deep Link 直達語音。
+- **固定收支與分期 ([`app/recurring.tsx`](./app/recurring.tsx))**：待確認草稿、分期進度條、暫停/恢復與手動檢查到期項目。
+- **系統設定 ([`app/settings.tsx`](./app/settings.tsx))**：三主題切換、吉祥物設定、AI 自動入帳、專案帳本管理、固定收支入口、Cloudflare E2E 同步/發票載具 Modal、幣別匯率、帳戶/分類管理與 CSV/JSON 匯入匯出。
 
 ---
 
@@ -89,30 +79,32 @@
 
 ```mermaid
 flowchart TD
-    subgraph Client["Expo React Native Client (Android / iOS / Web)"]
+    subgraph Client["GemLedger-26 Client (Android / iOS / Web)"]
+        OS["Android 4x2 Widget + Quick Settings Tile + Deep Link"]
         Router["Expo Router v4 (app/)"]
         Themes["3-Preset Theme System (Fintech / Cyberpunk / Chiikawa)"]
-        UI["UI Screens & SVG Charts"]
-        Store["Zustand Store (useLedgerStore)"]
+        Store["Zustand Store (Recurring / Split / Auto-Commit 5s Undo)"]
         Adapter["ApiService (Single isGasEnv Adapter)"]
-        GeminiDirect["Gemini Direct Multi-Modal Service (geminiDirectService.ts)"]
-        Cascade["Frozen Cascade: gemini-3.5-flash-lite -> gemini-3.6-flash -> gemini-3.5-flash"]
+        Crypto["E2E Crypto (PBKDF2 + AES-256-GCM)"]
+        GeminiDirect["Gemini Cascade: 3.5-flash-lite -> 3.6-flash -> 3.5-flash"]
         Fallback["Offline Rule Engine (fallbackParseTransaction)"]
+        SQLite["Local-First: expo-sqlite / localStorage"]
     end
 
-    subgraph LocalStorage["Local-First Storage (src/services/database.ts)"]
-        SQLite["Native: expo-sqlite (gemledger.db) + SecureStore"]
-        WebLS["Web/Node: localStorage (MOCK_SHEET_DATA / MOCK_CUSTOM_SETTINGS)"]
+    subgraph CF["Cloudflare Backend (workers/gemledger-sync/)"]
+        Auth["Auth Worker (Magic Link / Google OAuth)"]
+        Sync["Sync API (Optimistic Lock + Conflicts[])"]
+        Mail["Email Routing Worker (MOF e-Invoice CSV M/D)"]
+        D1["Cloudflare D1 Database"]
     end
 
-    Router --> Themes --> UI
-    UI --> Store
+    OS --> Router --> Themes --> Store
     Store --> Adapter
-    Adapter -->|Native| SQLite
-    Adapter -->|Web / Node| WebLS
-    Adapter -->|Text / Image / Audio| GeminiDirect
-    GeminiDirect --> Cascade
-    Cascade -->|429 / 503 / Offline| Fallback
+    Adapter --> SQLite
+    Adapter --> GeminiDirect --> Fallback
+    Store --> Crypto --> Sync --> D1
+    Auth --> D1
+    Mail -->|Dedupe by invoiceNo| D1
 ```
 
 ### 目錄與關鍵檔案
@@ -120,62 +112,51 @@ flowchart TD
 ```text
 gemledger-26/
 ├── app/                          # Expo Router 頁面與導航
-│   ├── _layout.tsx               # Root Stack (SafeAreaProvider + ThemeProvider + Store 初始化)
-│   ├── quick-add.tsx             # 單排 Header 雙模式記帳 Modal（懶掛載）
-│   ├── settings.tsx              # 系統設定（三主題切換、吉祥物、匯率、金鑰、CSV/JSON 匯入匯出）
-│   └── (tabs)/
-│       ├── _layout.tsx           # 4 分頁浮動底部導航列 + 中央 + FAB
-│       ├── index.tsx             # 首頁總覽與交易明細時間軸
-│       ├── budget.tsx            # 月度預算總上限與分類配額管理
-│       ├── analytics.tsx         # 統計分析儀表板 (分類/帳戶結構 + 趨勢圖)
-│       └── wallet.tsx            # 多幣別帳戶錢包與資產分佈條
+│   ├── _layout.tsx               # Root Stack + 初始化後非阻斷補跑到期週期規則
+│   ├── quick-add.tsx             # 單排 Header 雙模式記帳 Modal（支援 Deep Link voice=1）
+│   ├── recurring.tsx             # 固定收支與分期管理頁
+│   ├── settings.tsx              # 系統設定（三主題、自動入帳、專案、E2E 同步與發票）
+│   └── (tabs)/                   # index / budget / analytics / wallet
 ├── src/
-│   ├── types/ledger.ts           # 核心 TypeScript 型別與 11 幣別 / 3 主題定義
-│   ├── theme/                    # ThemeContext.tsx / colors.ts (Fintech, Cyberpunk, Chiikawa)
-│   ├── utils/                    # currency.ts, analytics.ts, budget.ts, chiikawaCompanion.ts, csvImport.ts
-│   ├── services/                 # database.ts, apiService.ts, geminiDirectService.ts, fallbackParser.ts, mediaCompressor.ts, voiceRecorder.ts
+│   ├── types/                    # ledger.ts (11 幣別、擴充欄位) / sync.ts
+│   ├── theme/                    # ThemeContext.tsx / colors.ts (Fintech / Cyberpunk / Chiikawa)
+│   ├── utils/                    # safeToSpend, aiAutoCommit, recurringEngine, reimbursement, invoiceCsv, deepLink, budget, analytics, currency, csvImport
+│   ├── services/                 # database.ts, apiService.ts, e2eCrypto.ts, cloudSyncService.ts, widgetBridge.ts, geminiDirectService.ts, fallbackParser.ts
 │   ├── store/useLedgerStore.ts   # Zustand 全域狀態管理
-│   └── components/               # budget/, chiikawa/, quick-add/, settings/, ui/, DonutChart, TrendBarChart, NetWorthHeroCard, TransactionCard, AIDraftCard
+│   └── components/               # budget/, chiikawa/, quick-add/, settings/, ui/, 圖表與卡片元件
+├── plugins/                      # withAndroidBuildFix.js, withAndroidQuickWidgets.js
+├── workers/gemledger-sync/       # 獨立 Cloudflare Workers + D1 + Email Routing 後端專案
 ├── assets/chiikawa/              # 吉伊卡哇 / 小八 / 烏薩奇 角色圖檔 (12 張)
 ├── design-system/gemledger-26/   # 設計系統規範 (MASTER.md) 與 DTCG tokens.json
 ├── docs/images/                  # README 應用程式實機截圖
 ├── scripts/                      # version.mjs 與 build-apk.mjs
-├── tests/                        # 92 項單元與整合測試 (ledger, ai-speed, data-layer, analytics-breakdown, budget, chiikawa-theme)
+├── tests/                        # 13 個測試檔、147 項單元與整合測試
 └── legacy-gas/                   # 歸檔之 Google Apps Script 舊版程式碼
 ```
 
 ---
 
-## 四、 安裝、啟動、測試與打包指南
+## 四、 安裝、測試、部署與打包指南
 
-### 1. 安裝與啟動開發伺服器
+### 1. 安裝與開發啟動
 
 ```bash
-# 安裝相依套件
 npm install
-
-# 啟動 Expo 開發伺服器
-npm start
-
-# 或直接啟動指定平台
-npm run web       # Expo Web (Metro Bundler)
-npm run android   # Android 模擬器 / 實體機
-npm run ios       # iOS 模擬器
+npm start       # Expo 開發伺服器
+npm run web     # Web (Metro Bundler)
+npm run android # Android 模擬器 / 實體機
+npm run ios     # iOS 模擬器
 ```
 
-> 💡 **零設定離線體驗**：即使尚未填入個人 Gemini API Key，系統亦會自動載入預設種子帳務資料 (`localStorage` / `expo-sqlite`) 與本地規則解析引擎 (`fallbackParseTransaction`)，開箱即可完整體驗所有記帳、預算與圖表功能。
-
-### 2. 型別檢查與自動化測試
+### 2. 型別檢查與自動化測試（147 項測試）
 
 ```bash
-# TypeScript 嚴格型別檢查
 npm run typecheck
-
-# 執行 92 項完整單元與整合測試 (node:test via tsx)
+npx tsc --noEmit -p workers/gemledger-sync/tsconfig.json
 npm test
 ```
 
-### 3. Web 靜態打包與 Android APK 發行
+### 3. Web 部署、Android APK 打包與 Cloudflare Worker 設定
 
 ```bash
 # 匯出 Web 靜態網站至 dist/
@@ -185,14 +166,10 @@ npx expo export --platform web
 npm run release:apk
 ```
 
----
-
-## 五、 舊版 GAS 歸檔說明
-
-原 Google Apps Script + Google Sheets 版本之 `Code.gs`、`index.html`、`appsscript.json`、`.claspignore` 與 `.clasp.json.example` 已完整保留歸檔於 [`legacy-gas/`](./legacy-gas/)，供歷史版本對照參考。
+Cloudflare Workers + D1 + Email Routing 部署步驟詳見 [`workers/gemledger-sync/README.md`](./workers/gemledger-sync/README.md)。
 
 ---
 
-## 📄 開源授權 (License)
+## 五、 舊版 GAS 歸檔與開源授權
 
-本專案基於 [MIT License](https://opensource.org/licenses/MIT) 授權開源。
+原 Google Apps Script + Google Sheets 原始碼保留於 [`legacy-gas/`](./legacy-gas/)。本專案基於 [MIT License](https://opensource.org/licenses/MIT) 授權開源。
