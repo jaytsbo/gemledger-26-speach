@@ -204,6 +204,7 @@ export function ManualBookkeepView({
 
   const isTransferCreate = category === '內部轉帳' && !editingTransaction && !editId;
   const isTransferEdit = Boolean(editingTransaction || editId) && category === '內部轉帳';
+  const isReimbursementCat = category === '可報銷/代墊費用';
   const isMissingEditTarget = Boolean(editId && !editingTransaction);
   const canOpenSplit =
     !editingTransaction && !editId && !isTransferCreate && evaluatedAmount > 0;
@@ -352,7 +353,9 @@ export function ManualBookkeepView({
         : {}),
       ...(editingTransaction?.reimbursementStatus
         ? { reimbursementStatus: editingTransaction.reimbursementStatus }
-        : {}),
+        : !editingTransaction && isReimbursementCat && isExpense
+          ? { reimbursementStatus: 'pending' as const }
+          : {}),
       ...(editingTransaction?.invoiceNo ? { invoiceNo: editingTransaction.invoiceNo } : {}),
       ...(editingTransaction?.recurringRuleId
         ? { recurringRuleId: editingTransaction.recurringRuleId }
@@ -575,7 +578,7 @@ export function ManualBookkeepView({
                     { color: isExpense ? colors.expense : colors.textSecondary },
                   ]}
                 >
-                  支出 (−)
+                  {isReimbursementCat ? '代墊出去 (−)' : '支出 (−)'}
                 </Text>
               </SpringPressable>
 
@@ -597,11 +600,24 @@ export function ManualBookkeepView({
                     { color: !isExpense ? colors.income : colors.textSecondary },
                   ]}
                 >
-                  收入 (+)
+                  {isReimbursementCat ? '收回入帳 (+)' : '收入 (+)'}
                 </Text>
               </SpringPressable>
             </View>
           )}
+
+          {isReimbursementCat && !isTransferCreate ? (
+            <View
+              style={[
+                styles.transferNoticePill,
+                { backgroundColor: colors.warningBg, borderColor: colors.warning },
+              ]}
+            >
+              <Text style={[styles.bannerText, { color: colors.warning }]}>
+                比照內部轉帳不計入收支。代墊選「代墊出去(−)」、對方還款選「收回入帳(+)」並可選擇實際收款帳戶（如現金代墊、LINE Pay 收回）。
+              </Text>
+            </View>
+          ) : null}
 
           <View style={styles.amountDisplayRow}>
             <Text

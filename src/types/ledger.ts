@@ -162,6 +162,7 @@ export interface AiAutoCommitConfig {
 export interface CustomSettings {
   accounts: string[];
   categories: string[];
+  excludedFlowCategories?: string[];
   currencies: CurrencyCode[];
   baseCurrency: CurrencyCode;
   accountIcons?: Record<string, string>;
@@ -222,6 +223,7 @@ export interface AIBookkeeperResponse {
   fallbackReason?: string;
   errorType?: string;
   modelUsed?: string;
+  elapsedMs?: number;
 }
 
 export interface AiChatMessage {
@@ -235,6 +237,7 @@ export interface AiChatMessage {
   isFallback?: boolean;
   fallbackReason?: string;
   modelUsed?: string;
+  elapsedMs?: number;
   createdAt?: string;
 }
 

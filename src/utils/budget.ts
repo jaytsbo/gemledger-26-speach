@@ -8,6 +8,7 @@ import {
   Transaction,
   TransactionInput,
 } from '../types/ledger';
+import { isExcludedFlowTransaction } from './analytics';
 import { convertCurrency, normalizeCurrencyCode } from './currency';
 import { getLocalDateStr } from './dateTime';
 
@@ -16,8 +17,10 @@ export const DEFAULT_BUDGET_WARNING_THRESHOLD = 80;
 export const EXCLUDED_BUDGET_CATEGORIES = new Set([
   '初始資產',
   '內部轉帳',
+  '可報銷/代墊費用',
   '代墊款',
   '代墊回收',
+  '可報銷代墊',
   '收入',
 ]);
 
@@ -80,6 +83,7 @@ export interface ComputeMonthlyBudgetSummaryParams {
   baseCurrency: CurrencyCode;
   exchangeRates?: ExchangeRates | Record<string, number>;
   todayStr?: string;
+  excludedFlowCategories?: readonly string[];
 }
 
 export interface EvaluateBudgetAlertsParams {
@@ -128,10 +132,19 @@ function computeStatus(spent: number, limit: number, warningThresholdPercent: nu
   return 'safe';
 }
 
-export function isBudgetEligibleCategory(category: string): boolean {
+export function isBudgetEligibleCategory(
+  category: string,
+  excludedFlowCategories?: readonly string[] | ReadonlySet<string>,
+): boolean {
   const clean = (category || '').trim();
   if (!clean) return false;
-  return !EXCLUDED_BUDGET_CATEGORIES.has(clean);
+  if (EXCLUDED_BUDGET_CATEGORIES.has(clean)) return false;
+  if (excludedFlowCategories instanceof Set) {
+    if (excludedFlowCategories.has(clean)) return false;
+  } else if (Array.isArray(excludedFlowCategories)) {
+    if (excludedFlowCategories.some((c) => (c || '').trim() === clean)) return false;
+  }
+  return true;
 }
 
 export function createEmptyBudgetConfig(currency: CurrencyCode): BudgetConfig {
@@ -328,6 +341,7 @@ export function computeMonthlyBudgetSummary({
   baseCurrency,
   exchangeRates,
   todayStr,
+  excludedFlowCategories,
 }: ComputeMonthlyBudgetSummaryParams): MonthlyBudgetSummary {
   const ym = (yearMonth || '').trim();
   const safeBaseCurrency = normalizeCurrencyCode(baseCurrency, 'TWD') as CurrencyCode;
@@ -346,8 +360,8 @@ export function computeMonthlyBudgetSummary({
     const rawAmt = Number(tx.amount);
     if (!Number.isFinite(rawAmt) || rawAmt >= 0) continue;
     const cat = (tx.category || '').trim();
-    if (!isBudgetEligibleCategory(cat)) continue;
-    if (tx.reimbursementStatus === 'pending' || tx.reimbursementStatus === 'settled') continue;
+    if (!isBudgetEligibleCategory(cat, excludedFlowCategories)) continue;
+    if (isExcludedFlowTransaction(tx, excludedFlowCategories)) continue;
     const convertedExpense = Math.abs(
       convertCurrency(rawAmt, tx.currency, safeBaseCurrency, exchangeRates),
     );
@@ -358,19 +372,19 @@ export function computeMonthlyBudgetSummary({
   const allEligibleSet = new Set<string>();
   for (const rawCat of categories) {
     const cat = (rawCat || '').trim();
-    if (isBudgetEligibleCategory(cat)) allEligibleSet.add(cat);
+    if (isBudgetEligibleCategory(cat, excludedFlowCategories)) allEligibleSet.add(cat);
   }
   if (budgetConfig?.categoryDefaults) {
     for (const rawCat of Object.keys(budgetConfig.categoryDefaults)) {
       const cat = rawCat.trim();
-      if (isBudgetEligibleCategory(cat)) allEligibleSet.add(cat);
+      if (isBudgetEligibleCategory(cat, excludedFlowCategories)) allEligibleSet.add(cat);
     }
   }
   const monthOverrides = budgetConfig?.monthlyOverrides?.[ym];
   if (monthOverrides) {
     for (const rawCat of Object.keys(monthOverrides)) {
       const cat = rawCat.trim();
-      if (isBudgetEligibleCategory(cat)) allEligibleSet.add(cat);
+      if (isBudgetEligibleCategory(cat, excludedFlowCategories)) allEligibleSet.add(cat);
     }
   }
   for (const cat of spentByCategory.keys()) {

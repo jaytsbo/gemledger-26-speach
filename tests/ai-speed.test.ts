@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import { MODELS_CASCADE } from '../src/services/apiService';
 import { DEFAULT_SETTINGS } from '../src/services/database';
 import {
+  BOOKKEEPER_LITE_RESPONSE_SCHEMA,
   BOOKKEEPER_RESPONSE_SCHEMA,
   callGeminiDirectWithKey,
   GEMINI_MAX_OUTPUT_TOKENS,
   GEMINI_THINKING_LEVEL,
+  needsExtendedAiSchema,
   resetModelCapabilitiesCache,
 } from '../src/services/geminiDirectService';
 import {
@@ -100,12 +102,16 @@ describe('Gemini Direct Speed Optimization & Adaptive Downgrade', () => {
     assert.equal(genCfg.maxOutputTokens, GEMINI_MAX_OUTPUT_TOKENS);
     assert.equal(genCfg.maxOutputTokens, 2048);
     assert.deepEqual(genCfg.thinkingConfig, { thinkingLevel: GEMINI_THINKING_LEVEL });
-    assert.deepEqual(genCfg.responseSchema, BOOKKEEPER_RESPONSE_SCHEMA);
+    assert.deepEqual(genCfg.responseSchema, BOOKKEEPER_LITE_RESPONSE_SCHEMA);
+    assert.equal(typeof res.elapsedMs, 'number');
+    assert.ok((res.elapsedMs ?? 0) >= 1);
 
     const txProps = genCfg.responseSchema.properties.transactions.items.properties;
     for (const key of ['name', 'amount', 'currency', 'category', 'account', 'date', 'time', 'note']) {
       assert.ok(key in txProps, `responseSchema missing transaction property: ${key}`);
     }
+    assert.equal('tags' in txProps, false);
+    assert.equal('splitGroupKey' in txProps, false);
 
     const sysPrompt: string = parsedBody.systemInstruction.parts[0].text;
     assert.match(sysPrompt, /≤20字/);
@@ -211,7 +217,7 @@ describe('Gemini Direct Speed Optimization & Adaptive Downgrade', () => {
     assert.ok(requests[0].body.generationConfig.thinkingConfig);
     assert.equal(requests[1].body.generationConfig.thinkingConfig, undefined);
     // responseSchema must still be preserved when only thinkingConfig was rejected
-    assert.deepEqual(requests[1].body.generationConfig.responseSchema, BOOKKEEPER_RESPONSE_SCHEMA);
+    assert.deepEqual(requests[1].body.generationConfig.responseSchema, BOOKKEEPER_LITE_RESPONSE_SCHEMA);
 
     // Second call in the same session must omit thinkingConfig immediately (only 1 fetch call)
     requests.length = 0;
@@ -230,7 +236,7 @@ describe('Gemini Direct Speed Optimization & Adaptive Downgrade', () => {
     assert.equal(second.modelUsed, MODELS_CASCADE[0]);
     assert.equal(requests.length, 1);
     assert.equal(requests[0].body.generationConfig.thinkingConfig, undefined);
-    assert.deepEqual(requests[0].body.generationConfig.responseSchema, BOOKKEEPER_RESPONSE_SCHEMA);
+    assert.deepEqual(requests[0].body.generationConfig.responseSchema, BOOKKEEPER_LITE_RESPONSE_SCHEMA);
   });
 
   it('triggers adaptive downgrade for Gemini "Thinking level minimal / \\"MINIMAL\\" is not supported" messages', async () => {
@@ -287,7 +293,7 @@ describe('Gemini Direct Speed Optimization & Adaptive Downgrade', () => {
       assert.ok(requests[1].url.includes(MODELS_CASCADE[0]));
       assert.ok(requests[0].body.generationConfig.thinkingConfig);
       assert.equal(requests[1].body.generationConfig.thinkingConfig, undefined);
-      assert.deepEqual(requests[1].body.generationConfig.responseSchema, BOOKKEEPER_RESPONSE_SCHEMA);
+      assert.deepEqual(requests[1].body.generationConfig.responseSchema, BOOKKEEPER_LITE_RESPONSE_SCHEMA);
 
       // Session cache omits thinkingConfig on subsequent request
       requests.length = 0;
@@ -445,6 +451,150 @@ describe('Gemini Direct Speed Optimization & Adaptive Downgrade', () => {
     assert.equal(requestedUrls.length, MODELS_CASCADE.length);
     assert.equal(res.isFallback, true);
     assert.equal(res.fallbackReason, 'BAD_REQUEST_400');
+  });
+
+  it('routes simple vs extended prompts between lite and full schemas', async () => {
+    const settingsWithProject = {
+      ...DEFAULT_SETTINGS,
+      projects: [{ id: 'proj_jp', name: '日本行', color: '#047857' }],
+    };
+    assert.equal(needsExtendedAiSchema('午餐牛肉麵 150 現金', settingsWithProject), false);
+    assert.equal(needsExtendedAiSchema('咖啡 90', settingsWithProject), false);
+    assert.equal(needsExtendedAiSchema('午餐 150 #聚餐', settingsWithProject), true);
+    assert.equal(needsExtendedAiSchema('全聯 1000 拆 600 食 400 日用品', settingsWithProject), true);
+    assert.equal(needsExtendedAiSchema('高鐵 1490 可報銷/代墊費用', settingsWithProject), true);
+    assert.equal(needsExtendedAiSchema('拉麵 300 日本行', settingsWithProject), true);
+
+    let capturedBody = '';
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      capturedBody = String(init?.body ?? '');
+      return makeGeminiOkResponse('已記下報銷', [
+        {
+          name: '高鐵',
+          amount: -1490,
+          currency: 'TWD',
+          category: '可報銷/代墊費用',
+          account: '國泰世華',
+          date: '2026-11-20',
+          time: '12:00',
+          note: '',
+        },
+      ]);
+    }) as typeof fetch;
+
+    const res = await callGeminiDirectWithKey(
+      'AIzaExtKey',
+      '高鐵 1490 可報銷/代墊費用',
+      null,
+      null,
+      settingsWithProject,
+      '2026-11-20',
+      '12:00',
+      MODELS_CASCADE,
+      { retryDelayMs: 0 },
+    );
+
+    const parsedBody = JSON.parse(capturedBody);
+    assert.deepEqual(parsedBody.generationConfig.responseSchema, BOOKKEEPER_RESPONSE_SCHEMA);
+    assert.equal(res.parsedTransactions[0].category, '可報銷/代墊費用');
+    assert.equal(res.parsedTransactions[0].reimbursementStatus, 'pending');
+  });
+
+  it('cascades immediately to the next model on HTTP 429 without same-model retry', async () => {
+    const requestedUrls: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.includes(MODELS_CASCADE[0])) {
+        return { ok: false, status: 429 } as Response;
+      }
+      return makeGeminiOkResponse('已記下咖啡', [
+        {
+          name: '咖啡',
+          amount: -65,
+          currency: 'TWD',
+          category: '食',
+          account: '現金',
+          date: '2026-11-20',
+          time: '09:00',
+          note: '',
+        },
+      ]);
+    }) as typeof fetch;
+
+    const res = await callGeminiDirectWithKey(
+      'AIzaRateLimitKey',
+      '咖啡 65',
+      null,
+      null,
+      DEFAULT_SETTINGS,
+      '2026-11-20',
+      '09:00',
+      MODELS_CASCADE,
+      { retryDelayMs: 5000 },
+    );
+
+    assert.equal(res.modelUsed, MODELS_CASCADE[1]);
+    assert.equal(requestedUrls.length, 2);
+    assert.ok(requestedUrls[0].includes(MODELS_CASCADE[0]));
+    assert.ok(requestedUrls[1].includes(MODELS_CASCADE[1]));
+  });
+
+  it('persists adaptive downgrade cache in localStorage and clears it on reset', async () => {
+    const store = new Map<string, string>();
+    const prevLocalStorage = (globalThis as any).localStorage;
+    (globalThis as any).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    };
+
+    try {
+      resetModelCapabilitiesCache();
+      globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        if (body.generationConfig?.thinkingConfig) {
+          return {
+            ok: false,
+            status: 400,
+            text: async () =>
+              JSON.stringify({
+                error: { code: 400, message: 'Unknown name "thinkingConfig"' },
+              }),
+          } as unknown as Response;
+        }
+        return makeGeminiOkResponse('ok', []);
+      }) as typeof fetch;
+
+      await callGeminiDirectWithKey(
+        'AIzaCacheKey',
+        '咖啡 50',
+        null,
+        null,
+        DEFAULT_SETTINGS,
+        '2026-11-20',
+        '09:00',
+        MODELS_CASCADE,
+        { retryDelayMs: 0 },
+      );
+
+      assert.ok(store.has('GEMLEDGER_GEMINI_MODEL_CAP_CACHE_V1'));
+      const saved = JSON.parse(store.get('GEMLEDGER_GEMINI_MODEL_CAP_CACHE_V1') ?? '{}');
+      assert.deepEqual(saved[MODELS_CASCADE[0]], ['thinkingConfig']);
+
+      resetModelCapabilitiesCache();
+      assert.equal(store.has('GEMLEDGER_GEMINI_MODEL_CAP_CACHE_V1'), false);
+    } finally {
+      if (prevLocalStorage === undefined) {
+        delete (globalThis as any).localStorage;
+      } else {
+        (globalThis as any).localStorage = prevLocalStorage;
+      }
+    }
   });
 });
 

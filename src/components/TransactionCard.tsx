@@ -58,12 +58,17 @@ function TransactionCardImpl({
   const deleteTransaction = useLedgerStore((s) => s.deleteTransaction);
   const settleReimbursement = useLedgerStore((s) => s.settleReimbursement);
   const projects = useLedgerStore((s) => s.settings.projects);
+  const accounts = useLedgerStore((s) => s.settings.accounts);
+  const excludedFlowCategories = useLedgerStore((s) => s.settings.excludedFlowCategories);
 
   const [confirmVisible, setConfirmVisible] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const isDeletingRef = useRef(false);
 
+  const [settleModalVisible, setSettleModalVisible] = useState(false);
+  const [selectedSettleAccount, setSelectedSettleAccount] = useState(transaction.account || '');
+  const [settleError, setSettleError] = useState<string | null>(null);
   const [isSettling, setIsSettling] = useState(false);
   const isSettlingRef = useRef(false);
 
@@ -92,7 +97,7 @@ function TransactionCardImpl({
   );
 
   const isPositive = transaction.amount > 0;
-  const isNeutralCategory = isExcludedFlowTransaction(transaction);
+  const isNeutralCategory = isExcludedFlowTransaction(transaction, excludedFlowCategories);
 
   const amountColor = isNeutralCategory
     ? colors.textSecondary
@@ -138,28 +143,46 @@ function TransactionCardImpl({
     setConfirmVisible(true);
   };
 
-  const handleSettleReimbursement = async (e?: { stopPropagation?: () => void }) => {
+  const handleOpenSettleModal = (e?: { stopPropagation?: () => void }) => {
     e?.stopPropagation?.();
     if (isSettlingRef.current || isSettling) return;
+    setSelectedSettleAccount(transaction.account || accounts[0] || '');
+    setSettleError(null);
+    setSettleModalVisible(true);
+  };
+
+  const handleConfirmSettle = async () => {
+    if (isSettlingRef.current || isSettling) return;
     const targetId = resolveTransactionTargetId();
-    if (targetId === undefined || targetId === null) return;
+    if (targetId === undefined || targetId === null) {
+      setSettleError('無法識別此交易編號，無法收回');
+      return;
+    }
+    const chosenAccount = (selectedSettleAccount || transaction.account || '').trim();
+    if (!chosenAccount) {
+      setSettleError('請選擇收回入帳帳戶');
+      return;
+    }
 
     isSettlingRef.current = true;
     setIsSettling(true);
+    setSettleError(null);
     console.log(
-      `[TransactionCard/settle] Request - Target:${targetId}, Name:${transaction.name}`,
+      `[TransactionCard/settle] Request - Target:${targetId}, OrigAcc:${transaction.account}, SettleAcc:${chosenAccount}`,
     );
     try {
-      await settleReimbursement(targetId);
+      await settleReimbursement(targetId, chosenAccount);
       if (Platform.OS !== 'web') {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
-      console.log(`[TransactionCard/settle] Done - Target:${targetId}`);
-    } catch (err) {
-      console.warn(
-        '[TransactionCard/settle] Error -',
-        err instanceof Error ? err.message : 'unknown',
+      setSettleModalVisible(false);
+      console.log(
+        `[TransactionCard/settle] Done - Target:${targetId}, SettleAcc:${chosenAccount}`,
       );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '收回入帳失敗，請稍後再試';
+      setSettleError(msg);
+      console.warn('[TransactionCard/settle] Error -', msg);
     } finally {
       isSettlingRef.current = false;
       setIsSettling(false);
@@ -494,11 +517,11 @@ function TransactionCardImpl({
 
           {isReimbPending ? (
             <Pressable
-              onPress={handleSettleReimbursement}
+              onPress={handleOpenSettleModal}
               disabled={isSettling}
               hitSlop={6}
               accessibilityRole="button"
-              accessibilityLabel={`標記收回 ${transaction.name}`}
+              accessibilityLabel={`收回入帳 ${transaction.name}`}
               style={({ pressed }) => [
                 styles.settleBtn,
                 {
@@ -519,7 +542,7 @@ function TransactionCardImpl({
                     { color: colors.warning },
                   ]}
                 >
-                  標記收回
+                  收回入帳
                 </Text>
               )}
             </Pressable>
@@ -689,6 +712,168 @@ function TransactionCardImpl({
                       ]}
                     >
                       確認刪除
+                    </Text>
+                  )}
+                </Pressable>
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      ) : null}
+
+      {settleModalVisible ? (
+        <Modal
+          visible={settleModalVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => {
+            if (!isSettling) setSettleModalVisible(false);
+          }}
+        >
+          <Pressable
+            style={styles.modalBackdrop}
+            onPress={() => {
+              if (!isSettling) setSettleModalVisible(false);
+            }}
+          >
+            <Pressable
+              style={[
+                styles.modalCard,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.warning,
+                  borderRadius: radius.md,
+                  borderWidth,
+                },
+              ]}
+              onPress={() => {}}
+            >
+              {showHudReticle ? <HudReticle color={colors.warning} size={HUD_RETICLE_SIZE} /> : null}
+              <Text
+                style={[
+                  styles.modalTitle,
+                  !isCyberpunk && styles.sansFont,
+                  { color: colors.text },
+                ]}
+              >
+                選擇收回／報銷入帳帳戶
+              </Text>
+              <Text style={[styles.modalMessage, { color: colors.textSecondary }]}>
+                {`原代墊：${transaction.name || transaction.category}（${transaction.account} ${formatMoney(Math.abs(transaction.amount), txCurrency)}）`}
+              </Text>
+
+              <View style={styles.settleAccountGrid}>
+                {accounts.map((acc) => {
+                  const selected = selectedSettleAccount === acc;
+                  return (
+                    <Pressable
+                      key={`settle-${acc}`}
+                      disabled={isSettling}
+                      onPress={() => setSelectedSettleAccount(acc)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: selected }}
+                      style={[
+                        styles.settleAccountChip,
+                        {
+                          backgroundColor: selected ? colors.primaryBg : colors.chipBg,
+                          borderColor: selected ? colors.primary : colors.border,
+                          borderRadius: radius.sm,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.settleAccountChipText,
+                          !isCyberpunk && styles.sansFont,
+                          { color: selected ? colors.primary : colors.textSecondary },
+                        ]}
+                      >
+                        {acc}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {selectedSettleAccount && selectedSettleAccount !== transaction.account ? (
+                <Text style={[styles.crossAccountHint, { color: colors.primary }]}>
+                  {`跨帳戶收回：${transaction.account} → ${selectedSettleAccount}`}
+                </Text>
+              ) : null}
+
+              {settleError ? (
+                <View
+                  style={[
+                    styles.deleteErrorBox,
+                    {
+                      backgroundColor: colors.expenseBg,
+                      borderColor: colors.expense,
+                      borderRadius: radius.sm,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.deleteErrorText,
+                      !isCyberpunk && styles.sansFont,
+                      { color: colors.expense },
+                    ]}
+                  >
+                    {settleError}
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={styles.modalActions}>
+                <Pressable
+                  onPress={() => setSettleModalVisible(false)}
+                  disabled={isSettling}
+                  accessibilityRole="button"
+                  accessibilityLabel="取消收回"
+                  style={[
+                    styles.modalBtn,
+                    {
+                      backgroundColor: colors.chipBg,
+                      borderColor: colors.border,
+                      borderRadius: radius.sm,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.modalBtnText,
+                      !isCyberpunk && styles.sansFont,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    取消
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={handleConfirmSettle}
+                  disabled={isSettling}
+                  accessibilityRole="button"
+                  accessibilityLabel="確認收回入帳"
+                  style={[
+                    styles.modalBtn,
+                    {
+                      backgroundColor: colors.primary,
+                      borderColor: colors.primary,
+                      borderRadius: radius.sm,
+                    },
+                  ]}
+                >
+                  {isSettling ? (
+                    <ActivityIndicator size="small" color={colors.onPrimary} />
+                  ) : (
+                    <Text
+                      style={[
+                        styles.modalBtnText,
+                        !isCyberpunk && styles.sansFont,
+                        { color: colors.onPrimary },
+                      ]}
+                    >
+                      確認收回入帳
                     </Text>
                   )}
                 </Pressable>
@@ -951,5 +1136,26 @@ const styles = StyleSheet.create({
   },
   sansFont: {
     fontFamily: undefined,
+  },
+  settleAccountGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 14,
+  },
+  settleAccountChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderWidth: 1,
+  },
+  settleAccountChipText: {
+    fontFamily: MONO_FONT,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  crossAccountHint: {
+    marginTop: 10,
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

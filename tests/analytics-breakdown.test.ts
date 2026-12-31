@@ -12,6 +12,8 @@ import {
   filterTransactions,
 } from '../src/utils/analytics';
 import { DEFAULT_EXCHANGE_RATES } from '../src/utils/currency';
+import { computeMonthlyBudgetSummary } from '../src/utils/budget';
+import { computeProjectBreakdown, computeTagBreakdown } from '../src/utils/reimbursement';
 
 function makeTx(overrides: Partial<Transaction> & { id: number | string }): Transaction {
   return {
@@ -167,6 +169,76 @@ describe('computeFlowBreakdown', () => {
     assert.equal(trend.length, 1);
     assert.equal(trend[0].income, 2000);
     assert.equal(trend[0].expense, 500);
+  });
+
+  it('excludes 可報銷代墊 by default and respects custom excludedFlowCategories across KPI, breakdown, trend, budget, tag, project, and flow filter', () => {
+    const txs: Transaction[] = [
+      makeTx({ id: 1, date: '2026-11-20', category: '食', amount: -500, tags: ['日常'], projectId: 'p1' }),
+      makeTx({ id: 2, date: '2026-11-20', category: '收入', amount: 2000 }),
+      makeTx({ id: 3, date: '2026-11-20', category: '可報銷代墊', amount: -800, tags: ['出差'], projectId: 'p1' }),
+      makeTx({ id: 4, date: '2026-11-20', category: '公司墊付', amount: -600, tags: ['出差'], projectId: 'p1' }),
+      makeTx({ id: 5, date: '2026-11-20', category: '獎金退回', amount: 400 }),
+    ];
+    const customExcluded = ['初始資產', '內部轉帳', '代墊款', '代墊回收', '可報銷代墊', '公司墊付', '獎金退回'];
+
+    const kpi = computeKPIStats(txs, 'TWD', DEFAULT_EXCHANGE_RATES, undefined, customExcluded);
+    assert.equal(kpi.realIncome, 2000);
+    assert.equal(kpi.realExpense, 500);
+    assert.equal(kpi.netCashflow, 1500);
+    assert.equal(kpi.netWorth, 500);
+
+    const expCat = computeFlowBreakdown(txs, 'expense', 'category', 'TWD', DEFAULT_EXCHANGE_RATES, customExcluded);
+    assert.deepEqual(expCat.map((item) => ({ key: item.key, amount: item.amount })), [{ key: '食', amount: 500 }]);
+
+    const incCat = computeFlowBreakdown(txs, 'income', 'category', 'TWD', DEFAULT_EXCHANGE_RATES, customExcluded);
+    assert.deepEqual(incCat.map((item) => ({ key: item.key, amount: item.amount })), [{ key: '收入', amount: 2000 }]);
+
+    const trend = computeTrendStats(txs, 'TWD', DEFAULT_EXCHANGE_RATES, 'day', customExcluded);
+    assert.equal(trend.length, 1);
+    assert.equal(trend[0].income, 2000);
+    assert.equal(trend[0].expense, 500);
+
+    const budgetSummary = computeMonthlyBudgetSummary({
+      transactions: txs,
+      categories: ['食', '可報銷代墊', '公司墊付'],
+      yearMonth: '2026-11',
+      baseCurrency: 'TWD',
+      exchangeRates: DEFAULT_EXCHANGE_RATES,
+      todayStr: '2026-11-20',
+      excludedFlowCategories: customExcluded,
+    });
+    assert.equal(budgetSummary.totalSpent, 500);
+    assert.deepEqual(
+      budgetSummary.unbudgetedCategories.map((c) => c.category),
+      ['食'],
+    );
+
+    const tagStats = computeTagBreakdown(txs, 'TWD', DEFAULT_EXCHANGE_RATES, customExcluded);
+    assert.deepEqual(tagStats.map((t) => ({ tag: t.tag, amount: t.amount })), [{ tag: '日常', amount: 500 }]);
+
+    const projectStats = computeProjectBreakdown(
+      txs,
+      [{ id: 'p1', name: '專案一', color: '#047857' }],
+      'TWD',
+      DEFAULT_EXCHANGE_RATES,
+      customExcluded,
+    );
+    assert.equal(projectStats[0].spent, 500);
+    assert.equal(projectStats[0].count, 1);
+
+    const baseFilters: FilterState = {
+      year: 'ALL',
+      month: 'ALL',
+      date: '',
+      account: 'ALL',
+      category: 'ALL',
+      currency: 'ALL',
+      searchQuery: '',
+    };
+    const filteredExp = filterTransactions(txs, { ...baseFilters, flow: 'expense' }, customExcluded);
+    assert.deepEqual(filteredExp.map((t) => t.id), [1]);
+    const filteredInc = filterTransactions(txs, { ...baseFilters, flow: 'income' }, customExcluded);
+    assert.deepEqual(filteredInc.map((t) => t.id), [2]);
   });
 
   it('converts multi-currency amounts accurately into baseCurrency and rounds percentages to 1 decimal', () => {

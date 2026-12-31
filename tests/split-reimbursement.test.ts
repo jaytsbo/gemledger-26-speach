@@ -4,6 +4,7 @@ import { ApiService } from '../src/services/apiService';
 import { DEFAULT_SETTINGS, Database } from '../src/services/database';
 import { DEFAULT_FILTERS, useLedgerStore } from '../src/store/useLedgerStore';
 import { ProjectLedger, RecurringRule, Transaction } from '../src/types/ledger';
+import { computeAccountStats, computeKPIStats } from '../src/utils/analytics';
 import { DEFAULT_EXCHANGE_RATES } from '../src/utils/currency';
 import { computeMonthlyBudgetSummary } from '../src/utils/budget';
 import {
@@ -145,14 +146,14 @@ describe('normalizeTags & split validation', () => {
 });
 
 describe('reimbursement settlement & tag/project breakdowns', () => {
-  it('builds paired positive 代墊回收 settlement input preserving projectId and tags', () => {
+  it('builds paired positive 可報銷/代墊費用 settlement input preserving projectId, tags, and cross-account note', () => {
     const original: Transaction = {
       id: 42,
       date: '2026-05-01',
       time: '19:30',
       account: 'LINE Pay',
       name: '代墊高鐵票',
-      category: '代墊款',
+      category: '可報銷/代墊費用',
       currency: 'TWD',
       amount: -1490,
       note: '帮阿華墊付',
@@ -168,13 +169,61 @@ describe('reimbursement settlement & tag/project breakdowns', () => {
     });
 
     assert.equal(settlement.amount, 1490);
-    assert.equal(settlement.category, '代墊回收');
+    assert.equal(settlement.category, '可報銷/代墊費用');
     assert.equal(settlement.account, '永豐銀行');
     assert.equal(settlement.date, '2026-05-03');
     assert.equal(settlement.time, '10:00');
     assert.ok(settlement.name.includes('代墊高鐵票'));
+    assert.ok((settlement.note ?? '').includes('LINE Pay'));
+    assert.ok((settlement.note ?? '').includes('永豐銀行'));
     assert.deepEqual(settlement.tags, ['出差', '代墊']);
     assert.equal(settlement.projectId, 'proj-trip');
+  });
+
+  it('tracks cross-account cash advance -> LINE Pay repayment with neutral KPI and net worth', () => {
+    const advance: Transaction = {
+      id: 101,
+      date: '2026-05-10',
+      time: '12:00',
+      account: '現金',
+      name: '幫朋友代墊便當',
+      category: '可報銷/代墊費用',
+      currency: 'TWD',
+      amount: -500,
+      note: '',
+      reimbursementStatus: 'pending',
+    };
+    const settlementInput = buildReimbursementSettlementInput(advance, {
+      date: '2026-05-11',
+      time: '18:00',
+      account: 'LINE Pay',
+    });
+    const repayment: Transaction = {
+      ...settlementInput,
+      id: 102,
+      date: '2026-05-11',
+      time: '18:00',
+      note: settlementInput.note ?? '',
+    };
+    const txs: Transaction[] = [{ ...advance, reimbursementStatus: 'settled' }, repayment];
+
+    assert.equal(repayment.category, '可報銷/代墊費用');
+    assert.equal(repayment.account, 'LINE Pay');
+    assert.equal(repayment.amount, 500);
+    assert.ok(repayment.note.includes('現金'));
+    assert.ok(repayment.note.includes('LINE Pay'));
+
+    const accStats = computeAccountStats(txs, ['現金', 'LINE Pay'], 'TWD', DEFAULT_EXCHANGE_RATES);
+    const cash = accStats.find((a) => a.account === '現金');
+    const linePay = accStats.find((a) => a.account === 'LINE Pay');
+    assert.equal(cash?.balance, -500);
+    assert.equal(linePay?.balance, 500);
+
+    const kpi = computeKPIStats(txs, 'TWD', DEFAULT_EXCHANGE_RATES);
+    assert.equal(kpi.realIncome, 0);
+    assert.equal(kpi.realExpense, 0);
+    assert.equal(kpi.netCashflow, 0);
+    assert.equal(kpi.netWorth, 0);
   });
 
   it('computes tag and project breakdowns excluding non-expense categories', () => {
@@ -470,7 +519,7 @@ describe('Database round-trip, Store filters & settleReimbursement end-to-end', 
       .getState()
       .transactions.find((t) => t.id === settleRes.id);
     assert.ok(settlementTx);
-    assert.equal(settlementTx.category, '代墊回收');
+    assert.equal(settlementTx.category, '可報銷/代墊費用');
     assert.equal(settlementTx.account, '永豐銀行');
     assert.equal(settlementTx.amount, 1500);
     assert.equal(settlementTx.projectId, 'proj-trip');

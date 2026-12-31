@@ -110,7 +110,11 @@ export const AIDraftCard = React.memo(function AIDraftCard({
   const [editTagsText, setEditTagsText] = useState((draft.tags || []).join(', '));
   const [editProjectId, setEditProjectId] = useState<string | undefined>(draft.projectId);
   const [editReimbPending, setEditReimbPending] = useState<boolean>(
-    draft.reimbursementStatus === 'pending' || (draft.category === '代墊款' && draft.amount < 0),
+    draft.reimbursementStatus === 'pending' ||
+      ((draft.category === '可報銷/代墊費用' ||
+        draft.category === '代墊款' ||
+        draft.category === '可報銷代墊') &&
+        draft.amount < 0),
   );
   const [editError, setEditError] = useState<string | null>(null);
 
@@ -124,7 +128,11 @@ export const AIDraftCard = React.memo(function AIDraftCard({
   );
   const draftTags = useMemo(() => normalizeTags(draft.tags), [draft.tags]);
   const isReimbPending =
-    draft.reimbursementStatus === 'pending' || (draft.category === '代墊款' && draft.amount < 0);
+    draft.reimbursementStatus === 'pending' ||
+    ((draft.category === '可報銷/代墊費用' ||
+      draft.category === '代墊款' ||
+      draft.category === '可報銷代墊') &&
+      draft.amount < 0);
 
   const isExpense = draft.amount <= 0;
   const catMeta = getCategoryMeta(draft.category, preset);
@@ -152,7 +160,11 @@ export const AIDraftCard = React.memo(function AIDraftCard({
     setEditTagsText((draft.tags || []).join(', '));
     setEditProjectId(draft.projectId);
     setEditReimbPending(
-      draft.reimbursementStatus === 'pending' || (draft.category === '代墊款' && draft.amount < 0),
+      draft.reimbursementStatus === 'pending' ||
+        ((draft.category === '可報銷/代墊費用' ||
+          draft.category === '代墊款' ||
+          draft.category === '可報銷代墊') &&
+          draft.amount < 0),
     );
     setEditError(null);
     setIsEditing(true);
@@ -180,7 +192,11 @@ export const AIDraftCard = React.memo(function AIDraftCard({
     const signedAmount = editIsExpense ? -parsedNum : parsedNum;
     const normalizedTags = normalizeTags(editTagsText);
     const nextReimbStatus: 'pending' | 'settled' | undefined =
-      editIsExpense && (editReimbPending || editCategory === '代墊款')
+      editIsExpense &&
+      (editReimbPending ||
+        editCategory === '可報銷/代墊費用' ||
+        editCategory === '代墊款' ||
+        editCategory === '可報銷代墊')
         ? 'pending'
         : draft.reimbursementStatus === 'settled'
           ? 'settled'
@@ -734,7 +750,10 @@ export const AIDraftCard = React.memo(function AIDraftCard({
                   haptic="selection"
                   onPress={() => {
                     setEditCategory(cat);
-                    if (cat === '代墊款' && editIsExpense) {
+                    if (
+                      (cat === '可報銷/代墊費用' || cat === '代墊款' || cat === '可報銷代墊') &&
+                      editIsExpense
+                    ) {
                       setEditReimbPending(true);
                     }
                   }}

@@ -1,6 +1,6 @@
 {
   "name": "gemledger-26",
-  "version": "2.2.0",
+  "version": "2.2.2",
   "description": "GemLedger-26 Mobile — Local-First 多幣別 AI 智慧記帳系統 (React Native + Expo + SQLite + Gemini 3.5 AI)",
   "main": "expo-router/entry",
   "scripts": {

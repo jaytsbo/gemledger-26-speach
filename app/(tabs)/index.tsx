@@ -249,8 +249,15 @@ export default function HomeScreen() {
   }, []);
 
   const kpiStats = useMemo(
-    () => computeKPIStats(displayTransactions, baseCurrency, exchangeRates, transactions),
-    [displayTransactions, baseCurrency, exchangeRates, transactions],
+    () =>
+      computeKPIStats(
+        displayTransactions,
+        baseCurrency,
+        exchangeRates,
+        transactions,
+        settings.excludedFlowCategories,
+      ),
+    [displayTransactions, baseCurrency, exchangeRates, transactions, settings.excludedFlowCategories],
   );
 
   const currentYearMonth = todayKey.slice(0, 7);
@@ -264,11 +271,13 @@ export default function HomeScreen() {
         baseCurrency,
         exchangeRates,
         todayStr: todayKey,
+        excludedFlowCategories: settings.excludedFlowCategories,
       }),
     [
       transactions,
       settings.categories,
       settings.budgetConfig,
+      settings.excludedFlowCategories,
       currentYearMonth,
       baseCurrency,
       exchangeRates,

@@ -812,7 +812,7 @@ describe('Gemini Direct, Key Storage & Connection Test', () => {
     assert.equal(res.parsedTransactions[0].name, '拿鐵咖啡');
   });
 
-  it('retries once on 429 and succeeds, and classifies RATE_LIMIT_429 when all retries exhaust', async () => {
+  it('cascades immediately on 429 and succeeds, and classifies RATE_LIMIT_429 when all models exhaust', async () => {
     const retryUrls: string[] = [];
     globalThis.fetch = (async (input: string | URL | Request) => {
       retryUrls.push(String(input));
@@ -829,7 +829,7 @@ describe('Gemini Direct, Key Storage & Connection Test', () => {
                 parts: [
                   {
                     text: JSON.stringify({
-                      reply: '重試後成功',
+                      reply: '切換模型成功',
                       transactions: [{ name: '早餐', amount: -85, category: '食', account: '現金' }],
                     }),
                   },
@@ -855,8 +855,8 @@ describe('Gemini Direct, Key Storage & Connection Test', () => {
 
     assert.equal(retryUrls.length, 2);
     assert.ok(retryUrls[0].includes(MODELS_CASCADE[0]));
-    assert.ok(retryUrls[1].includes(MODELS_CASCADE[0]));
-    assert.equal(recovered.modelUsed, MODELS_CASCADE[0]);
+    assert.ok(retryUrls[1].includes(MODELS_CASCADE[1]));
+    assert.equal(recovered.modelUsed, MODELS_CASCADE[1]);
 
     const exhaustedUrls: string[] = [];
     globalThis.fetch = (async (input: string | URL | Request) => {
@@ -876,21 +876,21 @@ describe('Gemini Direct, Key Storage & Connection Test', () => {
       { retryDelayMs: 0 },
     );
 
-    assert.equal(exhaustedUrls.length, MODELS_CASCADE.length * 2);
+    assert.equal(exhaustedUrls.length, MODELS_CASCADE.length);
     assert.equal(exhausted.isFallback, true);
     assert.equal(exhausted.fallbackReason, 'RATE_LIMIT_429');
     assert.equal(exhausted.errorType, 'RATE_LIMIT_429');
     assert.equal(exhausted.parsedTransactions.length, 0);
   });
 
-  it('uses 15s text / 30s multimodal timeout and classifies AbortError as TIMEOUT', async () => {
+  it('uses 8s text / 30s multimodal timeout and classifies AbortError as TIMEOUT', async () => {
     const capturedTimeoutDelays: number[] = [];
     const origSetTimeout = globalThis.setTimeout;
     const origClearTimeout = globalThis.clearTimeout;
     const clearedTimers = new Set<unknown>();
 
     globalThis.setTimeout = ((fn: (...args: any[]) => void, delay?: number, ...args: any[]) => {
-      if (delay === 15000 || delay === 30000) {
+      if (delay === 8000 || delay === 30000) {
         capturedTimeoutDelays.push(delay);
       }
       return origSetTimeout(fn, delay, ...args);
@@ -935,7 +935,7 @@ describe('Gemini Direct, Key Storage & Connection Test', () => {
       assert.equal(mediaTimeoutRes.fallbackReason, 'TIMEOUT');
       assert.equal(mediaTimeoutRes.errorType, 'TIMEOUT');
 
-      assert.ok(capturedTimeoutDelays.includes(15000));
+      assert.ok(capturedTimeoutDelays.includes(8000));
       assert.ok(capturedTimeoutDelays.includes(30000));
       assert.ok(clearedTimers.size >= 6);
     } finally {

@@ -77,14 +77,66 @@ export const DEFAULT_CATEGORIES = [
   '收入',
   '投資',
   '初始資產',
-  '代墊款',
-  '代墊回收',
+  '可報銷/代墊費用',
   '內部轉帳',
 ];
+
+const LEGACY_REIMB_CATS = new Set(['代墊款', '代墊回收', '可報銷代墊']);
+
+export const LOCKED_EXCLUDED_FLOW_CATEGORIES = [
+  '初始資產',
+  '內部轉帳',
+  '可報銷/代墊費用',
+] as const;
+
+export const DEFAULT_EXCLUDED_FLOW_CATEGORIES = [
+  '初始資產',
+  '內部轉帳',
+  '可報銷/代墊費用',
+] as const;
+
+function migrateLegacyReimbursementCategories(categories: string[]): string[] {
+  const out: string[] = [];
+  let seenUnified = false;
+  for (const raw of categories) {
+    const clean = (raw || '').trim();
+    if (!clean) continue;
+    if (clean === '可報銷/代墊費用' || LEGACY_REIMB_CATS.has(clean)) {
+      if (!seenUnified) {
+        out.push('可報銷/代墊費用');
+        seenUnified = true;
+      }
+      continue;
+    }
+    if (!out.includes(clean)) {
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+function sanitizeExcludedFlowCategories(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [...DEFAULT_EXCLUDED_FLOW_CATEGORIES];
+  }
+  const merged = new Set<string>(LOCKED_EXCLUDED_FLOW_CATEGORIES);
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim();
+    if (!clean) continue;
+    if (LEGACY_REIMB_CATS.has(clean)) {
+      merged.add('可報銷/代墊費用');
+    } else {
+      merged.add(clean);
+    }
+  }
+  return Array.from(merged);
+}
 
 export const DEFAULT_SETTINGS: CustomSettings = {
   accounts: [...DEFAULT_ACCOUNTS],
   categories: [...DEFAULT_CATEGORIES],
+  excludedFlowCategories: [...DEFAULT_EXCLUDED_FLOW_CATEGORIES],
   currencies: [...SUPPORTED_CURRENCIES] as CurrencyCode[],
   baseCurrency: 'TWD',
   simulate503: false,
@@ -467,10 +519,11 @@ function normalizeLoadedSettings(parsed: Partial<CustomSettings> | null | undefi
     return null;
   }
   const accounts = cleanUniqueStrings(parsed.accounts);
-  const categories = cleanUniqueStrings(parsed.categories);
+  const categories = migrateLegacyReimbursementCategories(cleanUniqueStrings(parsed.categories));
   if (accounts.length === 0 || categories.length === 0) {
     return null;
   }
+  const excludedFlowCategories = sanitizeExcludedFlowCategories(parsed.excludedFlowCategories);
   const currencies = cleanUniqueStrings(parsed.currencies).map((c) => c.toUpperCase());
   const baseCurrency = normalizeCurrencyCode(parsed.baseCurrency, DEFAULT_SETTINGS.baseCurrency) as CurrencyCode;
   const budgetConfig = sanitizeBudgetConfig(parsed.budgetConfig, baseCurrency);
@@ -486,6 +539,7 @@ function normalizeLoadedSettings(parsed: Partial<CustomSettings> | null | undefi
     ...parsed,
     accounts,
     categories,
+    excludedFlowCategories,
     currencies: (currencies.length > 0 ? currencies : DEFAULT_SETTINGS.currencies) as CurrencyCode[],
     baseCurrency,
     themePreset,
@@ -665,6 +719,9 @@ function sanitizeAiChatMessage(raw: unknown): AiChatMessage | null {
   }
   if (typeof obj.modelUsed === 'string') {
     clean.modelUsed = obj.modelUsed;
+  }
+  if (typeof obj.elapsedMs === 'number' && Number.isFinite(obj.elapsedMs) && obj.elapsedMs >= 0) {
+    clean.elapsedMs = obj.elapsedMs;
   }
   if (typeof obj.createdAt === 'string') {
     clean.createdAt = obj.createdAt;
@@ -1434,6 +1491,11 @@ export const Database = {
         throw new Error('至少需保留 1 個分類');
       }
       settings.categories = nextCategories;
+      if (Array.isArray(settings.excludedFlowCategories)) {
+        settings.excludedFlowCategories = sanitizeExcludedFlowCategories(
+          settings.excludedFlowCategories.filter((c) => c !== target),
+        );
+      }
       if (settings.budgetConfig) {
         const nextBudget = migrateBudgetOnDelete(settings.budgetConfig, target);
         if (nextBudget) {
@@ -1469,6 +1531,11 @@ export const Database = {
         throw new Error('至少需保留 1 個分類');
       }
       settings.categories = nextCategories;
+      if (Array.isArray(settings.excludedFlowCategories)) {
+        settings.excludedFlowCategories = sanitizeExcludedFlowCategories(
+          settings.excludedFlowCategories.filter((c) => c !== target),
+        );
+      }
       if (settings.budgetConfig) {
         const nextBudget = migrateBudgetOnDelete(settings.budgetConfig, target);
         if (nextBudget) {
@@ -1600,6 +1667,11 @@ export const Database = {
     }
 
     const nextCategories = currentSettings.categories.map((c) => (c === oldClean ? newClean : c));
+    const nextExcludedFlowCategories = Array.isArray(currentSettings.excludedFlowCategories)
+      ? sanitizeExcludedFlowCategories(
+          currentSettings.excludedFlowCategories.map((c) => (c === oldClean ? newClean : c)),
+        )
+      : undefined;
     const nextBudgetConfig = migrateBudgetOnRename(
       currentSettings.budgetConfig,
       oldClean,
@@ -1608,6 +1680,7 @@ export const Database = {
     const nextSettings: CustomSettings = {
       ...currentSettings,
       categories: nextCategories,
+      ...(nextExcludedFlowCategories ? { excludedFlowCategories: nextExcludedFlowCategories } : {}),
     };
     if (nextBudgetConfig) {
       nextSettings.budgetConfig = nextBudgetConfig;
@@ -1671,6 +1744,11 @@ export const Database = {
     }
 
     const nextCategories = currentSettings.categories.filter((c) => c !== sourceClean);
+    const nextExcludedFlowCategories = Array.isArray(currentSettings.excludedFlowCategories)
+      ? sanitizeExcludedFlowCategories(
+          currentSettings.excludedFlowCategories.filter((c) => c !== sourceClean),
+        )
+      : undefined;
     const nextBudgetConfig = migrateBudgetOnMerge(
       currentSettings.budgetConfig,
       sourceClean,
@@ -1679,6 +1757,7 @@ export const Database = {
     const nextSettings: CustomSettings = {
       ...currentSettings,
       categories: nextCategories,
+      ...(nextExcludedFlowCategories ? { excludedFlowCategories: nextExcludedFlowCategories } : {}),
     };
     if (nextBudgetConfig) {
       nextSettings.budgetConfig = nextBudgetConfig;

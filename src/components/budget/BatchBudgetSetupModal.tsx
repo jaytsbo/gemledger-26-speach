@@ -61,8 +61,11 @@ export function BatchBudgetSetupModal({ visible, onClose }: BatchBudgetSetupModa
   const currencySymbol = getCurrencySymbol(baseCurrency);
 
   const eligibleCategories = useMemo(
-    () => settings.categories.filter(isBudgetEligibleCategory),
-    [settings.categories],
+    () =>
+      settings.categories.filter((cat) =>
+        isBudgetEligibleCategory(cat, settings.excludedFlowCategories),
+      ),
+    [settings.categories, settings.excludedFlowCategories],
   );
 
   const [totalCapText, setTotalCapText] = useState('');

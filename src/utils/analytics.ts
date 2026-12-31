@@ -11,21 +11,54 @@ import {
 import { convertCurrency } from './currency';
 import { compareIdsDesc } from './dateTime';
 
-export const EXCLUDED_FLOW_CATEGORIES = new Set(['初始資產', '內部轉帳', '代墊款', '代墊回收']);
+export const REIMBURSEMENT_CATEGORY = '可報銷/代墊費用' as const;
+
+export const LEGACY_REIMBURSEMENT_CATEGORIES = new Set([
+  '代墊款',
+  '代墊回收',
+  '可報銷代墊',
+]);
+
+export const EXCLUDED_FLOW_CATEGORIES = new Set([
+  '初始資產',
+  '內部轉帳',
+  REIMBURSEMENT_CATEGORY,
+  '代墊款',
+  '代墊回收',
+  '可報銷代墊',
+]);
+
+const SYSTEM_TRANSFER_CATEGORIES = new Set(['初始資產', '內部轉帳']);
 
 export function isReimbursementTransaction(
   tx: Pick<Transaction, 'category' | 'reimbursementStatus'>,
 ): boolean {
   const cat = (tx.category || '').trim();
-  if (cat === '代墊款' || cat === '代墊回收') return true;
+  if (cat === REIMBURSEMENT_CATEGORY || LEGACY_REIMBURSEMENT_CATEGORIES.has(cat)) return true;
   return tx.reimbursementStatus === 'pending' || tx.reimbursementStatus === 'settled';
+}
+
+function hasCustomExcludedCategory(
+  cat: string,
+  excludedFlowCategories?: readonly string[] | ReadonlySet<string>,
+): boolean {
+  if (!cat || !excludedFlowCategories) return false;
+  if (excludedFlowCategories instanceof Set) {
+    return excludedFlowCategories.has(cat);
+  }
+  if (Array.isArray(excludedFlowCategories)) {
+    return excludedFlowCategories.some((c) => (c || '').trim() === cat);
+  }
+  return false;
 }
 
 export function isExcludedFlowTransaction(
   tx: Pick<Transaction, 'category' | 'reimbursementStatus'>,
+  excludedFlowCategories?: readonly string[] | ReadonlySet<string>,
 ): boolean {
   const cat = (tx.category || '').trim();
   if (EXCLUDED_FLOW_CATEGORIES.has(cat)) return true;
+  if (hasCustomExcludedCategory(cat, excludedFlowCategories)) return true;
   return isReimbursementTransaction(tx);
 }
 
@@ -105,6 +138,7 @@ export function computeKPIStats(
   baseCurrency: CurrencyCode | string = 'TWD',
   exchangeRates?: ExchangeRates | Record<string, number>,
   allTransactionsForNetWorth?: Transaction[],
+  excludedFlowCategories?: readonly string[] | ReadonlySet<string>,
 ): KPIStats {
   const netWorthSource = allTransactionsForNetWorth ?? transactions;
   let netWorth = 0;
@@ -118,7 +152,7 @@ export function computeKPIStats(
   for (const tx of transactions) {
     const converted = convertCurrency(tx.amount, tx.currency, baseCurrency, exchangeRates);
 
-    if (isExcludedFlowTransaction(tx)) {
+    if (isExcludedFlowTransaction(tx, excludedFlowCategories)) {
       continue;
     }
 
@@ -152,13 +186,14 @@ export function computeFlowBreakdown(
   dimension: BreakdownDimension,
   baseCurrency: CurrencyCode | string = 'TWD',
   exchangeRates?: ExchangeRates | Record<string, number>,
+  excludedFlowCategories?: readonly string[] | ReadonlySet<string>,
 ): BreakdownStat[] {
   const bucketMap = new Map<string, { amount: number; count: number }>();
   let total = 0;
 
   for (const tx of transactions) {
     const rawCat = (tx.category || '').trim();
-    if (isExcludedFlowTransaction(tx)) {
+    if (isExcludedFlowTransaction(tx, excludedFlowCategories)) {
       continue;
     }
 
@@ -296,11 +331,12 @@ export function computeTrendStats(
   baseCurrency: CurrencyCode | string = 'TWD',
   exchangeRates?: ExchangeRates | Record<string, number>,
   granularity: 'day' | 'month' = 'day',
+  excludedFlowCategories?: readonly string[] | ReadonlySet<string>,
 ): TrendPoint[] {
   const map = new Map<string, { income: number; expense: number }>();
 
   for (const tx of transactions) {
-    if (isExcludedFlowTransaction(tx)) continue;
+    if (isExcludedFlowTransaction(tx, excludedFlowCategories)) continue;
 
     const rawDate = (tx.date || '').trim();
     if (!rawDate) continue;
@@ -407,6 +443,7 @@ export function deriveHomeTimeSelection(
 export function filterTransactions(
   transactions: Transaction[],
   filters: FilterState,
+  excludedFlowCategories?: readonly string[] | ReadonlySet<string>,
 ): Transaction[] {
   const query = (filters.searchQuery || '').trim().toLowerCase();
 
@@ -445,12 +482,20 @@ export function filterTransactions(
       }
 
       if (filters.flow === 'expense') {
-        if (isReimbursementTransaction(tx) || !(Number(tx.amount) < 0)) {
+        const cat = (tx.category || '').trim();
+        const isCustomExcluded =
+          !SYSTEM_TRANSFER_CATEGORIES.has(cat) &&
+          hasCustomExcludedCategory(cat, excludedFlowCategories);
+        if (isReimbursementTransaction(tx) || isCustomExcluded || !(Number(tx.amount) < 0)) {
           return false;
         }
       }
       if (filters.flow === 'income') {
-        if (isReimbursementTransaction(tx) || !(Number(tx.amount) > 0)) {
+        const cat = (tx.category || '').trim();
+        const isCustomExcluded =
+          !SYSTEM_TRANSFER_CATEGORIES.has(cat) &&
+          hasCustomExcludedCategory(cat, excludedFlowCategories);
+        if (isReimbursementTransaction(tx) || isCustomExcluded || !(Number(tx.amount) > 0)) {
           return false;
         }
       }

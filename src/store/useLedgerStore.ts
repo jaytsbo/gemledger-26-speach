@@ -54,8 +54,9 @@ export const DEFAULT_FILTERS: FilterState = {
 function filterLedgerTransactions(
   transactions: Transaction[],
   filters: FilterState,
+  excludedFlowCategories?: readonly string[],
 ): Transaction[] {
-  const base = filterTransactions(transactions, filters);
+  const base = filterTransactions(transactions, filters, excludedFlowCategories);
   const tagTarget = filters.tag ? normalizeTags([filters.tag])[0] : '';
   const projectTarget =
     filters.projectId && filters.projectId !== 'ALL' ? filters.projectId.trim() : '';
@@ -221,7 +222,11 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     const transactions = await ApiService.getSheetData(true);
     set((state) => ({
       transactions,
-      filteredTransactions: filterLedgerTransactions(transactions, state.filters),
+      filteredTransactions: filterLedgerTransactions(
+        transactions,
+        state.filters,
+        state.settings.excludedFlowCategories,
+      ),
     }));
   };
 
@@ -229,6 +234,11 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     const updatedSettings = await ApiService.getCustomSettings();
     set((state) => ({
       settings: updatedSettings,
+      filteredTransactions: filterLedgerTransactions(
+        state.transactions,
+        state.filters,
+        updatedSettings.excludedFlowCategories,
+      ),
       ...(syncBaseCurrency
         ? { baseCurrency: (updatedSettings.baseCurrency || state.baseCurrency) as CurrencyCode }
         : {}),
@@ -248,7 +258,11 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
         settings: updatedSettings,
         transactions,
         ...(mapFilters ? { filters: nextFilters } : {}),
-        filteredTransactions: filterLedgerTransactions(transactions, nextFilters),
+        filteredTransactions: filterLedgerTransactions(
+          transactions,
+          nextFilters,
+          updatedSettings.excludedFlowCategories,
+        ),
       };
     });
   };
@@ -354,7 +368,11 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
         set((state) => ({
           settings: nextSettings,
           transactions: nextTransactions,
-          filteredTransactions: filterLedgerTransactions(nextTransactions, state.filters),
+          filteredTransactions: filterLedgerTransactions(
+            nextTransactions,
+            state.filters,
+            nextSettings.excludedFlowCategories,
+          ),
           exchangeRates: nextFx,
           baseCurrency: nextBaseCurrency,
           aiChatMessages:
@@ -433,7 +451,11 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
       set((state) => ({
         settings,
         transactions,
-        filteredTransactions: filterLedgerTransactions(transactions, state.filters),
+        filteredTransactions: filterLedgerTransactions(
+          transactions,
+          state.filters,
+          settings.excludedFlowCategories,
+        ),
         exchangeRates:
           fxResult?.rates && fxApplyEpoch === myFxEpoch ? fxResult : state.exchangeRates,
         baseCurrency: (settings.baseCurrency || state.baseCurrency) as CurrencyCode,
@@ -548,7 +570,11 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
       }
       return {
         filters: nextFilters,
-        filteredTransactions: filterLedgerTransactions(state.transactions, nextFilters),
+        filteredTransactions: filterLedgerTransactions(
+          state.transactions,
+          nextFilters,
+          state.settings.excludedFlowCategories,
+        ),
       };
     });
   },
@@ -557,7 +583,11 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     console.log('[LedgerStore/resetFilters] Reset - Clearing all filters');
     set((state) => ({
       filters: { ...DEFAULT_FILTERS },
-      filteredTransactions: filterLedgerTransactions(state.transactions, DEFAULT_FILTERS),
+      filteredTransactions: filterLedgerTransactions(
+        state.transactions,
+        DEFAULT_FILTERS,
+        state.settings.excludedFlowCategories,
+      ),
     }));
   },
 
@@ -888,7 +918,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
 
   setCategoryBudget: async ({ category, amount, scope, yearMonth }) => {
     const cleanCat = (category || '').trim();
-    if (!isBudgetEligibleCategory(cleanCat)) {
+    if (!isBudgetEligibleCategory(cleanCat, get().settings.excludedFlowCategories)) {
       throw new Error(`分類「${cleanCat || '未命名'}」不適用預算設定`);
     }
     return enqueueSettingsMutation(async () => {
@@ -1065,7 +1095,13 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
       for (const [rawCat, rawVal] of Object.entries(categoryDefaults ?? {})) {
         const cat = rawCat.trim();
         const num = Number(rawVal);
-        if (!isBudgetEligibleCategory(cat) || !Number.isFinite(num) || num <= 0) continue;
+        if (
+          !isBudgetEligibleCategory(cat, settings.excludedFlowCategories) ||
+          !Number.isFinite(num) ||
+          num <= 0
+        ) {
+          continue;
+        }
         nextDefaults[cat] = roundBudgetValue(
           convertCurrency(num, baseCurrency, targetCurrency, exchangeRates),
         );

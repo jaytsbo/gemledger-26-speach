@@ -5,6 +5,7 @@ import {
   Transaction,
   TransactionInput,
 } from '../types/ledger';
+import { isExcludedFlowTransaction, REIMBURSEMENT_CATEGORY } from './analytics';
 import { convertCurrency } from './currency';
 import { getLocalDateStr, getLocalTimeStr } from './dateTime';
 
@@ -14,8 +15,10 @@ const SPLIT_EPSILON = 0.01;
 export const EXCLUDED_TAG_PROJECT_CATEGORIES = new Set([
   '初始資產',
   '內部轉帳',
+  REIMBURSEMENT_CATEGORY,
   '代墊款',
   '代墊回收',
+  '可報銷代墊',
   '收入',
 ]);
 
@@ -159,7 +162,12 @@ export function buildSplitTransactionInputs(params: {
     const mergedNote =
       baseNote && itemNote ? `${baseNote} · ${itemNote}` : itemNote || baseNote;
     const mergedTags = normalizeTags([...baseTags, ...normalizeTags(item.tags)]);
-    const isReimbursement = Boolean(item.isReimbursement || category === '代墊款');
+    const isReimbursement = Boolean(
+      item.isReimbursement ||
+        category === REIMBURSEMENT_CATEGORY ||
+        category === '代墊款' ||
+        category === '可報銷代墊',
+    );
     const amount = round2(sign * Math.abs(Number(item.amount)));
 
     const txInput: TransactionInput = {
@@ -199,16 +207,20 @@ export function buildReimbursementSettlementInput(
   const settleTime = params?.time?.trim() || getLocalTimeStr();
   const settleAccount = params?.account?.trim() || originalTx.account;
   const amount = round2(Math.abs(Number(originalTx.amount) || 0));
+  const isCrossAccount = settleAccount !== (originalTx.account || '').trim();
+  const note = isCrossAccount
+    ? `原以「${originalTx.account}」代墊，由「${settleAccount}」收回 (${originalTx.date})`
+    : `結清代墊「${originalTx.name}」(${originalTx.date})`;
 
   const txInput: TransactionInput = {
     date: settleDate,
     time: settleTime,
     account: settleAccount,
-    name: `代墊回收 - ${originalTx.name}`,
-    category: '代墊回收',
+    name: `報銷收回 - ${originalTx.name}`,
+    category: REIMBURSEMENT_CATEGORY,
     currency: originalTx.currency,
     amount,
-    note: `結清代墊「${originalTx.name}」(${originalTx.date})`,
+    note,
     ...(tags.length > 0 ? { tags } : {}),
     ...(projectId ? { projectId } : {}),
   };
@@ -223,6 +235,7 @@ export function computeTagBreakdown(
   transactions: Transaction[],
   baseCurrency: CurrencyCode,
   exchangeRates: ExchangeRates,
+  excludedFlowCategories?: readonly string[] | ReadonlySet<string>,
 ): TagBreakdownStat[] {
   const bucketMap = new Map<string, { amount: number; count: number }>();
   let total = 0;
@@ -230,7 +243,7 @@ export function computeTagBreakdown(
   for (const tx of transactions) {
     const category = (tx.category || '').trim();
     if (EXCLUDED_TAG_PROJECT_CATEGORIES.has(category)) continue;
-    if (tx.reimbursementStatus === 'pending' || tx.reimbursementStatus === 'settled') continue;
+    if (isExcludedFlowTransaction(tx, excludedFlowCategories)) continue;
 
     const rawAmt = Number(tx.amount);
     if (!Number.isFinite(rawAmt) || rawAmt >= 0) continue;
@@ -280,6 +293,7 @@ export function computeProjectBreakdown(
   projects: ProjectLedger[],
   baseCurrency: CurrencyCode,
   exchangeRates: ExchangeRates,
+  excludedFlowCategories?: readonly string[] | ReadonlySet<string>,
 ): ProjectBreakdownStat[] {
   const projectMap = new Map<string, ProjectBreakdownStat>();
 
@@ -306,7 +320,7 @@ export function computeProjectBreakdown(
 
     const category = (tx.category || '').trim();
     if (EXCLUDED_TAG_PROJECT_CATEGORIES.has(category)) continue;
-    if (tx.reimbursementStatus === 'pending' || tx.reimbursementStatus === 'settled') continue;
+    if (isExcludedFlowTransaction(tx, excludedFlowCategories)) continue;
 
     const rawAmt = Number(tx.amount);
     if (!Number.isFinite(rawAmt) || rawAmt >= 0) continue;

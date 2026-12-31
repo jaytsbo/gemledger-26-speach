@@ -211,8 +211,15 @@ export default function AnalyticsScreen() {
   }, [transactions, timeMode, selectedTimeValue, currentYear, currentMonth]);
 
   const kpi = useMemo(
-    () => computeKPIStats(scopedTransactions, baseCurrency, exchangeRates),
-    [scopedTransactions, baseCurrency, exchangeRates],
+    () =>
+      computeKPIStats(
+        scopedTransactions,
+        baseCurrency,
+        exchangeRates,
+        undefined,
+        settings.excludedFlowCategories,
+      ),
+    [scopedTransactions, baseCurrency, exchangeRates, settings.excludedFlowCategories],
   );
 
   const rawBreakdownStats = useMemo(
@@ -223,8 +230,16 @@ export default function AnalyticsScreen() {
         dimension,
         baseCurrency,
         exchangeRates,
+        settings.excludedFlowCategories,
       ),
-    [scopedTransactions, flow, dimension, baseCurrency, exchangeRates],
+    [
+      scopedTransactions,
+      flow,
+      dimension,
+      baseCurrency,
+      exchangeRates,
+      settings.excludedFlowCategories,
+    ],
   );
 
   const breakdownStats = useMemo(() => {
@@ -238,8 +253,14 @@ export default function AnalyticsScreen() {
   }, [rawBreakdownStats, dimension, isChiikawa, preset]);
 
   const tagBreakdownStats = useMemo(
-    () => computeTagBreakdown(scopedTransactions, baseCurrency, exchangeRates),
-    [scopedTransactions, baseCurrency, exchangeRates],
+    () =>
+      computeTagBreakdown(
+        scopedTransactions,
+        baseCurrency,
+        exchangeRates,
+        settings.excludedFlowCategories,
+      ),
+    [scopedTransactions, baseCurrency, exchangeRates, settings.excludedFlowCategories],
   );
 
   const projectBreakdownStats = useMemo(() => {
@@ -250,8 +271,15 @@ export default function AnalyticsScreen() {
       projects,
       baseCurrency,
       exchangeRates,
+      settings.excludedFlowCategories,
     ).filter((p) => p.count > 0);
-  }, [scopedTransactions, settings.projects, baseCurrency, exchangeRates]);
+  }, [
+    scopedTransactions,
+    settings.projects,
+    settings.excludedFlowCategories,
+    baseCurrency,
+    exchangeRates,
+  ]);
 
   const showTagProjectCard =
     tagBreakdownStats.length > 0 || projectBreakdownStats.length > 0;
@@ -392,8 +420,16 @@ export default function AnalyticsScreen() {
       baseCurrency,
       exchangeRates,
       trendGranularity,
+      settings.excludedFlowCategories,
     );
-  }, [scopedTransactions, selectedSlice, baseCurrency, exchangeRates, trendGranularity]);
+  }, [
+    scopedTransactions,
+    selectedSlice,
+    baseCurrency,
+    exchangeRates,
+    trendGranularity,
+    settings.excludedFlowCategories,
+  ]);
 
   const flowOptions = useMemo(
     () => [

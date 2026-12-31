@@ -11,14 +11,40 @@ import { normalizeTags } from '../utils/reimbursement';
 import { fallbackParseTransaction } from './fallbackParser';
 
 const USER_GEMINI_KEY_STORAGE = 'GEMLEDGER_USER_GEMINI_API_KEY';
+const MODEL_CAP_CACHE_STORAGE = 'GEMLEDGER_GEMINI_MODEL_CAP_CACHE_V1';
 const GEMINI_TEST_TIMEOUT_MS = 10000;
-const GEMINI_TEXT_TIMEOUT_MS = 15000;
+const GEMINI_TEXT_TIMEOUT_MS = 8000;
 const GEMINI_MEDIA_TIMEOUT_MS = 30000;
 const SECURE_STORE_RETRY_DELAY_MS = 150;
 const RETRYABLE_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
 
 export const GEMINI_MAX_OUTPUT_TOKENS = 2048;
 export const GEMINI_THINKING_LEVEL = 'minimal' as const;
+
+export const BOOKKEEPER_LITE_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    reply: { type: 'STRING' },
+    transactions: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          name: { type: 'STRING' },
+          amount: { type: 'NUMBER' },
+          currency: { type: 'STRING' },
+          category: { type: 'STRING' },
+          account: { type: 'STRING' },
+          date: { type: 'STRING' },
+          time: { type: 'STRING' },
+          note: { type: 'STRING' },
+        },
+        required: ['name', 'amount', 'currency', 'category', 'account', 'date', 'time', 'note'],
+      },
+    },
+  },
+  required: ['reply', 'transactions'],
+} as const;
 
 export const BOOKKEEPER_RESPONSE_SCHEMA = {
   type: 'OBJECT',
@@ -52,9 +78,65 @@ export const BOOKKEEPER_RESPONSE_SCHEMA = {
 export type AdaptiveGenerationField = 'thinkingConfig' | 'responseSchema';
 
 const unsupportedModelFields = new Map<string, Set<AdaptiveGenerationField>>();
+let capCacheHydrated = false;
+
+function hydrateModelCapabilitiesCache(): void {
+  if (capCacheHydrated) return;
+  capCacheHydrated = true;
+  if (!isWebStorageAvailable()) return;
+  try {
+    const raw = (globalThis as any).localStorage.getItem(MODEL_CAP_CACHE_STORAGE);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return;
+    for (const [model, fields] of Object.entries(parsed)) {
+      if (!Array.isArray(fields)) continue;
+      const valid = new Set<AdaptiveGenerationField>();
+      for (const f of fields) {
+        if (f === 'thinkingConfig' || f === 'responseSchema') {
+          valid.add(f);
+        }
+      }
+      if (valid.size > 0) {
+        unsupportedModelFields.set(model, valid);
+      }
+    }
+  } catch (err) {
+    console.warn(
+      '[GeminiDirect/hydrateModelCapabilitiesCache] Failed -',
+      err instanceof Error ? err.message : 'unknown',
+    );
+  }
+}
+
+function persistModelCapabilitiesCache(): void {
+  if (!isWebStorageAvailable()) return;
+  try {
+    const obj: Record<string, AdaptiveGenerationField[]> = {};
+    for (const [model, fields] of unsupportedModelFields.entries()) {
+      if (fields.size > 0) {
+        obj[model] = Array.from(fields);
+      }
+    }
+    (globalThis as any).localStorage.setItem(MODEL_CAP_CACHE_STORAGE, JSON.stringify(obj));
+  } catch (err) {
+    console.warn(
+      '[GeminiDirect/persistModelCapabilitiesCache] Failed -',
+      err instanceof Error ? err.message : 'unknown',
+    );
+  }
+}
 
 export function resetModelCapabilitiesCache(): void {
   unsupportedModelFields.clear();
+  capCacheHydrated = false;
+  if (isWebStorageAvailable()) {
+    try {
+      (globalThis as any).localStorage.removeItem(MODEL_CAP_CACHE_STORAGE);
+    } catch {
+      // ignore storage cleanup errors
+    }
+  }
 }
 
 export interface SecureStoreLike {
@@ -436,17 +518,47 @@ function resolveProjectId(candidate: unknown, settings: CustomSettings): string 
   return byName?.id;
 }
 
+const EXTENDED_SCHEMA_KEYWORD_RE =
+  /(拆|平分|分帳|其中|一半|代墊|報銷|幫[^\s，,。]{0,4}墊|先墊|收回|歸還)/;
+
+export function needsExtendedAiSchema(userMessage: string, settings: CustomSettings): boolean {
+  const msg = (userMessage || '').trim();
+  if (!msg) return false;
+  if (msg.includes('#')) return true;
+  if (EXTENDED_SCHEMA_KEYWORD_RE.test(msg)) return true;
+  const activeProjects = getActiveProjects(settings);
+  if (activeProjects.length > 0) {
+    const lower = msg.toLowerCase();
+    if (activeProjects.some((p) => lower.includes(p.name.toLowerCase()))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function buildDirectSystemPrompt(
   currentDateStr: string,
   currentTimeStr: string,
   settings: CustomSettings,
+  useExtendedSchema = false,
 ): string {
-  const activeProjects = getActiveProjects(settings);
   const lines = [
     `記帳助手。現在:${currentDateStr} ${currentTimeStr}。預設幣別:${settings.baseCurrency || 'TWD'}。`,
     `分類白名單:${JSON.stringify(settings.categories)}`,
     `帳戶白名單:${JSON.stringify(settings.accounts)}`,
   ];
+  if (!useExtendedSchema) {
+    lines.push(
+      `規則:`,
+      `1.日期時間未指定時用 ${currentDateStr} / ${currentTimeStr}（YYYY-MM-DD / HH:mm）。`,
+      `2.金額：收入為正數，支出為負數；category/account 必選白名單。`,
+      `3.reply 限一句≤20字繁中短句；語音輸入必以「🗣️ 聽到：「<≤15字摘要>」\\n」開頭再接短句。`,
+      `4.輸出JSON:{"reply":"","transactions":[{"name":"","amount":-100,"currency":"TWD","category":"","account":"","date":"${currentDateStr}","time":"${currentTimeStr}","note":""}]}`,
+    );
+    return lines.join('\n');
+  }
+
+  const activeProjects = getActiveProjects(settings);
   if (activeProjects.length > 0) {
     lines.push(`專案清單:${JSON.stringify(activeProjects)}`);
   }
@@ -456,7 +568,7 @@ function buildDirectSystemPrompt(
     `2.金額：收入為正數，支出為負數；category/account 必選白名單。`,
     `3.擷取 #標籤（去除#）放入 tags；若提及專案名稱則填入對應專案清單 id 至 projectId。`,
     `4.同一筆消費拆成多筆子項（如全聯1000拆600食、400代墊）時，子項填相同 splitGroupKey（如"g1"）。`,
-    `5.category 為「代墊款」或口語提及幫人代墊/先墊（非代墊回收）時，填 reimbursementStatus:"pending"。`,
+    `5.代墊或報銷一律用 category「可報銷/代墊費用」：幫人代墊/先墊填負數並加 reimbursementStatus:"pending"；對方還款/報銷入帳填正數並填實際收款 account（可與原代墊帳戶不同，如現金代墊、LINE Pay收回）。`,
     `6.reply 限一句≤20字繁中短句；語音輸入必以「🗣️ 聽到：「<≤15字摘要>」\\n」開頭再接短句。`,
     `7.輸出JSON:{"reply":"","transactions":[{"name":"","amount":-100,"currency":"TWD","category":"","account":"","date":"${currentDateStr}","time":"${currentTimeStr}","note":"","tags":[],"projectId":"","splitGroupKey":"","reimbursementStatus":""}]}`,
   );
@@ -509,7 +621,8 @@ function sanitizeGeminiDraft(
   const reimbursementStatus: 'pending' | 'settled' | undefined =
     rawReimb === 'pending' || rawReimb === 'settled'
       ? rawReimb
-      : category === '代墊款' && amount < 0
+      : (category === '可報銷/代墊費用' || category === '代墊款' || category === '可報銷代墊') &&
+          amount < 0
         ? 'pending'
         : undefined;
 
@@ -547,6 +660,8 @@ async function executeSingleGeminiAttempt(params: {
   attempt: number;
   canRetryTransient: boolean;
   activeFields: { thinkingConfig: boolean; responseSchema: boolean };
+  useExtendedSchema: boolean;
+  startedAt: number;
   timeoutMs: number;
   mediaLabel: string;
   settings: CustomSettings;
@@ -561,6 +676,8 @@ async function executeSingleGeminiAttempt(params: {
     attempt,
     canRetryTransient,
     activeFields,
+    useExtendedSchema,
+    startedAt,
     timeoutMs,
     mediaLabel,
     settings,
@@ -631,7 +748,7 @@ async function executeSingleGeminiAttempt(params: {
           kind: 'failure',
           code: res.status === 429 ? 'RATE_LIMIT_429' : 'SERVER_503',
           detail,
-          retrySameModel: canRetryTransient,
+          retrySameModel: res.status === 429 ? false : canRetryTransient,
           stopCascade: false,
         };
       }
@@ -717,8 +834,9 @@ async function executeSingleGeminiAttempt(params: {
       }
       return base;
     });
+    const elapsedMs = Math.max(1, Date.now() - startedAt);
     console.log(
-      `[GeminiDirect/callGeminiDirectWithKey] Success - Model:${model}, RawDrafts:${rawDrafts.length}, Drafts:${drafts.length}`,
+      `[GeminiDirect/callGeminiDirectWithKey] Success - Model:${model}, SchemaMode:${useExtendedSchema ? 'extended' : 'lite'}, ElapsedMs:${elapsedMs}, RawDrafts:${rawDrafts.length}, Drafts:${drafts.length}`,
     );
     return {
       kind: 'success',
@@ -726,6 +844,7 @@ async function executeSingleGeminiAttempt(params: {
         reply: parsed.reply || `已使用您的 Gemini Key (${model}) 解析 ${drafts.length} 筆交易。`,
         parsedTransactions: drafts,
         modelUsed: model,
+        elapsedMs,
       },
     };
   } catch (err) {
@@ -775,12 +894,16 @@ export async function callGeminiDirectWithKey(
   modelsCascade: readonly string[],
   options?: GeminiDirectCallOptions,
 ): Promise<AIBookkeeperResponse> {
+  const startedAt = Date.now();
   const cleanKey = apiKey.trim();
   if (!cleanKey) {
-    return fallbackParseTransaction(userMessage, settings, currentDateStr, currentTimeStr, {
+    const fb = fallbackParseTransaction(userMessage, settings, currentDateStr, currentTimeStr, {
       code: 'KEY_MISSING',
     });
+    return { ...fb, elapsedMs: Math.max(1, Date.now() - startedAt) };
   }
+
+  hydrateModelCapabilitiesCache();
 
   const rawMedia = typeof mediaBase64 === 'string' ? mediaBase64.trim() : '';
   const dataUrlMatch = /^data:([^;]+);base64,/i.exec(rawMedia);
@@ -790,6 +913,11 @@ export async function callGeminiDirectWithKey(
   const timeoutMs = cleanMediaBase64
     ? (options?.mediaTimeoutMs ?? GEMINI_MEDIA_TIMEOUT_MS)
     : (options?.textTimeoutMs ?? GEMINI_TEXT_TIMEOUT_MS);
+
+  const useExtendedSchema = needsExtendedAiSchema(userMessage, settings);
+  const selectedResponseSchema = useExtendedSchema
+    ? BOOKKEEPER_RESPONSE_SCHEMA
+    : BOOKKEEPER_LITE_RESPONSE_SCHEMA;
 
   const parts: Array<Record<string, unknown>> = [];
   if (cleanMediaBase64) {
@@ -806,7 +934,9 @@ export async function callGeminiDirectWithKey(
   parts.push({ text: userMessage || fallbackPrompt });
 
   const systemInstruction = {
-    parts: [{ text: buildDirectSystemPrompt(currentDateStr, currentTimeStr, settings) }],
+    parts: [
+      { text: buildDirectSystemPrompt(currentDateStr, currentTimeStr, settings, useExtendedSchema) },
+    ],
   };
   const contents = [{ role: 'user', parts }];
   const payloadCache = new Map<string, string>();
@@ -822,7 +952,7 @@ export async function callGeminiDirectWithKey(
       maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS,
     };
     if (includeSchema) {
-      generationConfig.responseSchema = BOOKKEEPER_RESPONSE_SCHEMA;
+      generationConfig.responseSchema = selectedResponseSchema;
     }
     if (includeThinking) {
       generationConfig.thinkingConfig = {
@@ -869,6 +999,8 @@ export async function callGeminiDirectWithKey(
           thinkingConfig: includeThinking,
           responseSchema: includeSchema,
         },
+        useExtendedSchema,
+        startedAt,
         timeoutMs,
         mediaLabel: cleanMediaBase64 ? resolvedMimeType : 'none',
         settings,
@@ -895,6 +1027,7 @@ export async function callGeminiDirectWithKey(
           }
         }
         if (newlyDisabled.length > 0) {
+          persistModelCapabilitiesCache();
           downgradeRetries += 1;
           console.warn(
             `[GeminiDirect/callGeminiDirectWithKey] AdaptiveDowngrade - Model:${model}, Disabled:${newlyDisabled.join(',')}, Retrying immediately`,
@@ -933,11 +1066,13 @@ export async function callGeminiDirectWithKey(
     if (stopCascade) break;
   }
 
+  const elapsedMs = Math.max(1, Date.now() - startedAt);
   console.warn(
-    `[GeminiDirect/callGeminiDirectWithKey] Exhausted - Code:${lastFailureCode}, Detail:${lastFailureDetail}, Falling back to local parser`,
+    `[GeminiDirect/callGeminiDirectWithKey] Exhausted - Code:${lastFailureCode}, Detail:${lastFailureDetail}, ElapsedMs:${elapsedMs}, Falling back to local parser`,
   );
-  return fallbackParseTransaction(userMessage, settings, currentDateStr, currentTimeStr, {
+  const fallback = fallbackParseTransaction(userMessage, settings, currentDateStr, currentTimeStr, {
     code: lastFailureCode,
     detail: lastFailureDetail,
   });
+  return { ...fallback, elapsedMs };
 }

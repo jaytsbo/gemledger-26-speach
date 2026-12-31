@@ -7,9 +7,13 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { AlertTriangle, CheckCircle2, GitMerge, Pencil, Plus, Trash2 } from 'lucide-react-native';
+import { AlertTriangle, CheckCircle2, GitMerge, Lock, Pencil, Plus, Trash2 } from 'lucide-react-native';
 import { LedgerIcon } from '@/components/LedgerIcon';
 import { MONO_FONT } from '@/components/ui/HudReticle';
+import {
+  DEFAULT_EXCLUDED_FLOW_CATEGORIES,
+  LOCKED_EXCLUDED_FLOW_CATEGORIES,
+} from '@/services/database';
 import { useLedgerStore } from '@/store/useLedgerStore';
 import { getCategoryMeta, HUD_RADIUS } from '@/theme/colors';
 import { useAppTheme } from '@/theme/ThemeContext';
@@ -28,7 +32,8 @@ type CategorySubview =
   | { kind: 'delete'; category: string; linkedCount: number }
   | { kind: 'merge' };
 
-const PROTECTED_SYSTEM_CATEGORIES = new Set(['內部轉帳', '初始資產', '代墊款']);
+const PROTECTED_SYSTEM_CATEGORIES = new Set(['內部轉帳', '初始資產', '可報銷/代墊費用']);
+const LOCKED_EXCLUDED_SET = new Set<string>(LOCKED_EXCLUDED_FLOW_CATEGORIES);
 
 export function CategoryManagerModal({
   visible,
@@ -42,6 +47,7 @@ export function CategoryManagerModal({
   const renameCategory = useLedgerStore((s) => s.renameCategory);
   const mergeCategories = useLedgerStore((s) => s.mergeCategories);
   const removeCategoryCascade = useLedgerStore((s) => s.removeCategoryCascade);
+  const updateSettings = useLedgerStore((s) => s.updateSettings);
 
   const [subview, setSubview] = useState<CategorySubview>({ kind: 'list' });
   const [newName, setNewName] = useState('');
@@ -78,6 +84,50 @@ export function CategoryManagerModal({
     () => settings.categories.filter((c) => !PROTECTED_SYSTEM_CATEGORIES.has(c)),
     [settings.categories],
   );
+
+  const excludedFlowSet = useMemo(() => {
+    const raw = Array.isArray(settings.excludedFlowCategories)
+      ? settings.excludedFlowCategories
+      : DEFAULT_EXCLUDED_FLOW_CATEGORIES;
+    return new Set<string>([...LOCKED_EXCLUDED_FLOW_CATEGORIES, ...raw]);
+  }, [settings.excludedFlowCategories]);
+
+  const handleToggleExcludedFlow = async (category: string) => {
+    if (isBusyRef.current || LOCKED_EXCLUDED_SET.has(category)) return;
+    isBusyRef.current = true;
+    setInlineFeedback(null);
+    setIsBusy(true);
+    try {
+      const nextSet = new Set(excludedFlowSet);
+      const nextExcluded = !nextSet.has(category);
+      if (nextExcluded) {
+        nextSet.add(category);
+      } else {
+        nextSet.delete(category);
+      }
+      const next = Array.from(nextSet);
+      console.log(
+        `[CategoryManager/toggleExcludedFlow] Toggle - Category:${category}, Excluded:${nextExcluded}, Total:${next.length}`,
+      );
+      await updateSettings({ excludedFlowCategories: next });
+      const fb: FeedbackState = {
+        type: 'success',
+        message: nextExcluded
+          ? `「${category}」已設為不計入收支（比照內部轉帳）`
+          : `「${category}」已恢復計入收支與預算`,
+      };
+      setInlineFeedback(fb);
+      onFeedback(fb);
+    } catch (err) {
+      setInlineFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : '更新設定失敗',
+      });
+    } finally {
+      isBusyRef.current = false;
+      setIsBusy(false);
+    }
+  };
 
   const handleAdd = async () => {
     if (isBusyRef.current) return;
@@ -465,6 +515,62 @@ export function CategoryManagerModal({
               );
             })}
           </View>
+
+          <View
+            style={[
+              styles.excludedSection,
+              {
+                backgroundColor: colors.surfaceElevated,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.subviewLabel, { color: colors.text }]}>
+              不計入收支的類別（比照內部轉帳）
+            </Text>
+            <Text style={[styles.excludedCaption, { color: colors.textMuted }]}>
+              勾選的類別比照內部轉帳，不計入收入、支出與預算，僅影響帳戶餘額與淨資產。
+            </Text>
+            <View style={styles.chipGrid}>
+              {settings.categories.map((cat) => {
+                const isLocked = LOCKED_EXCLUDED_SET.has(cat);
+                const isExcluded = excludedFlowSet.has(cat);
+                return (
+                  <Pressable
+                    key={`excl-${cat}`}
+                    disabled={isBusy || isLocked}
+                    onPress={() => {
+                      void handleToggleExcludedFlow(cat);
+                    }}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: isExcluded, disabled: isLocked }}
+                    style={[
+                      styles.excludedChip,
+                      {
+                        backgroundColor: isExcluded ? colors.primaryBg : colors.chipBg,
+                        borderColor: isExcluded ? colors.primary : colors.border,
+                        opacity: isLocked ? 0.72 : 1,
+                      },
+                    ]}
+                  >
+                    {isLocked ? (
+                      <Lock size={11} color={colors.primary} />
+                    ) : isExcluded ? (
+                      <CheckCircle2 size={11} color={colors.primary} />
+                    ) : null}
+                    <Text
+                      style={[
+                        styles.chipText,
+                        { color: isExcluded ? colors.primary : colors.textSecondary },
+                      ]}
+                    >
+                      {cat}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
         </>
       ) : null}
 
@@ -787,6 +893,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
+  },
+  excludedSection: {
+    marginTop: 4,
+    padding: 12,
+    borderRadius: HUD_RADIUS,
+    borderWidth: 1,
+    gap: 8,
+  },
+  excludedCaption: {
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  excludedChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+    borderWidth: 1,
   },
   chip: {
     paddingHorizontal: 10,

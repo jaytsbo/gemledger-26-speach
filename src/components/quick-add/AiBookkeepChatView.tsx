@@ -156,7 +156,12 @@ const DraftCardSlot = React.memo(function DraftCardSlot({
 function toTransactionInputFromDraft(draft: AIParsedDraft): TransactionInput {
   const reimbStatus: 'pending' | 'settled' | undefined =
     draft.reimbursementStatus ??
-    (draft.category === '代墊款' && draft.amount < 0 ? 'pending' : undefined);
+    ((draft.category === '可報銷/代墊費用' ||
+      draft.category === '代墊款' ||
+      draft.category === '可報銷代墊') &&
+    draft.amount < 0
+      ? 'pending'
+      : undefined);
   return {
     date: draft.date,
     time: draft.time,
@@ -634,6 +639,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
         );
 
         try {
+          const reqStartedAt = Date.now();
           const res = await callAI(
             promptText,
             currentImage?.base64 ?? null,
@@ -641,6 +647,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           );
           if (!isMountedRef.current) return;
 
+          const elapsedMs = res.elapsedMs ?? Math.max(1, Date.now() - reqStartedAt);
           const drafts = res.parsedTransactions || [];
           const assistantMsg: AiChatMessage = {
             id: `ai-${Date.now()}`,
@@ -651,11 +658,12 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
             isFallback: res.isFallback,
             fallbackReason: res.fallbackReason,
             modelUsed: res.modelUsed,
+            elapsedMs,
             createdAt: new Date().toISOString(),
           };
 
           console.log(
-            `[QuickAdd/handleSendAI] Response - Drafts:${drafts.length}, Fallback:${Boolean(res.isFallback)}, Model:${res.modelUsed ?? 'none'}`,
+            `[QuickAdd/handleSendAI] Response - Drafts:${drafts.length}, Fallback:${Boolean(res.isFallback)}, Model:${res.modelUsed ?? 'none'}, ElapsedMs:${elapsedMs}`,
           );
 
           setAiChatMessages((prev) => [...prev, assistantMsg]);
@@ -741,8 +749,10 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
         triggerHapticLight();
         scrollToChatBottom();
 
+        const reqStartedAt = Date.now();
         const res = await callAI('', base64, mimeType);
         if (!isMountedRef.current) return;
+        const elapsedMs = res.elapsedMs ?? Math.max(1, Date.now() - reqStartedAt);
         const assistantMsg: AiChatMessage = {
           id: `ai-${Date.now()}`,
           role: 'assistant',
@@ -752,11 +762,12 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           isFallback: res.isFallback,
           fallbackReason: res.fallbackReason,
           modelUsed: res.modelUsed,
+          elapsedMs,
           createdAt: new Date().toISOString(),
         };
 
         console.log(
-          `[QuickAdd/handleFinishVoice] Response - Drafts:${assistantMsg.drafts?.length ?? 0}, Fallback:${Boolean(res.isFallback)}, Model:${res.modelUsed ?? 'none'}`,
+          `[QuickAdd/handleFinishVoice] Response - Drafts:${assistantMsg.drafts?.length ?? 0}, Fallback:${Boolean(res.isFallback)}, Model:${res.modelUsed ?? 'none'}, ElapsedMs:${elapsedMs}`,
         );
         setAiChatMessages((prev) => [...prev, assistantMsg]);
         scrollToChatBottom();
@@ -1420,6 +1431,16 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
                         />
                       ) : null}
                       <Text style={[styles.bubbleText, { color: colors.text }]}>{displayText}</Text>
+                      {!isUser && (msg.modelUsed || msg.elapsedMs !== undefined) ? (
+                        <Text
+                          style={[
+                            styles.aiMetaCaption,
+                            { color: colors.textSecondary },
+                          ]}
+                        >
+                          {`${msg.elapsedMs !== undefined ? `${(msg.elapsedMs / 1000).toFixed(1)}s · ` : ''}${msg.modelUsed || (msg.isFallback ? '離線解析' : 'AI')}`}
+                        </Text>
+                      ) : null}
                     </View>
                   </View>
                 ) : (
@@ -1482,6 +1503,16 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
                       />
                     ) : null}
                     <Text style={[styles.bubbleText, { color: colors.text }]}>{displayText}</Text>
+                    {!isUser && (msg.modelUsed || msg.elapsedMs !== undefined) ? (
+                      <Text
+                        style={[
+                          styles.aiMetaCaption,
+                          { color: colors.textSecondary },
+                        ]}
+                      >
+                        {`${msg.elapsedMs !== undefined ? `${(msg.elapsedMs / 1000).toFixed(1)}s · ` : ''}${msg.modelUsed || (msg.isFallback ? '離線解析' : 'AI')}`}
+                      </Text>
+                    ) : null}
                   </View>
                 )}
 
@@ -1909,6 +1940,13 @@ const styles = StyleSheet.create({
   bubbleText: {
     fontSize: 14,
     lineHeight: 20,
+  },
+  aiMetaCaption: {
+    fontSize: 10.5,
+    marginTop: 4,
+    fontFamily: MONO_FONT,
+    fontVariant: ['tabular-nums'],
+    opacity: 0.8,
   },
   chatImage: {
     width: 180,

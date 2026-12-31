@@ -394,6 +394,8 @@ const FINTECH_CATEGORY_META_MAP: Record<string, CategoryMeta> = {
   '初始資產': { color: '#475569', bgColor: 'rgba(71, 85, 105, 0.14)', icon: 'Landmark', label: '初始資產' },
   '代墊款': { color: '#B45309', bgColor: 'rgba(180, 83, 9, 0.12)', icon: 'HandCoins', label: '代墊款' },
   '代墊回收': { color: '#0D9488', bgColor: 'rgba(13, 148, 136, 0.12)', icon: 'RotateCcw', label: '代墊回收' },
+  '可報銷代墊': { color: '#B45309', bgColor: 'rgba(180, 83, 9, 0.12)', icon: 'Receipt', label: '可報銷代墊' },
+  '可報銷/代墊費用': { color: '#B45309', bgColor: 'rgba(180, 83, 9, 0.12)', icon: 'Receipt', label: '可報銷/代墊費用' },
   '內部轉帳': { color: '#334155', bgColor: 'rgba(51, 65, 85, 0.12)', icon: 'ArrowLeftRight', label: '內部轉帳' },
 };
 
@@ -423,6 +425,8 @@ const CATEGORY_META_MAP: Record<string, CategoryMeta> = {
   '初始資產': { color: '#94A3B8', bgColor: 'rgba(148, 163, 184, 0.16)', icon: 'Landmark', label: '初始資產' },
   '代墊款': { color: '#FFB800', bgColor: 'rgba(255, 184, 0, 0.16)', icon: 'HandCoins', label: '代墊款' },
   '代墊回收': { color: '#2DD4BF', bgColor: 'rgba(45, 212, 191, 0.14)', icon: 'RotateCcw', label: '代墊回收' },
+  '可報銷代墊': { color: '#FFB800', bgColor: 'rgba(255, 184, 0, 0.16)', icon: 'Receipt', label: '可報銷代墊' },
+  '可報銷/代墊費用': { color: '#FFB800', bgColor: 'rgba(255, 184, 0, 0.16)', icon: 'Receipt', label: '可報銷/代墊費用' },
   '內部轉帳': { color: '#7DD3FC', bgColor: 'rgba(125, 211, 252, 0.14)', icon: 'ArrowLeftRight', label: '內部轉帳' },
 };
 
@@ -452,6 +456,8 @@ const CHIIKAWA_CATEGORY_META_MAP: Record<string, CategoryMeta> = {
   '初始資產': { color: '#B5A18D', bgColor: 'rgba(181, 161, 141, 0.16)', icon: 'Landmark', label: '初始資產' },
   '代墊款': { color: '#E0A343', bgColor: 'rgba(224, 163, 67, 0.16)', icon: 'HandCoins', label: '代墊款' },
   '代墊回收': { color: '#6AB59E', bgColor: 'rgba(106, 181, 158, 0.16)', icon: 'RotateCcw', label: '代墊回收' },
+  '可報銷代墊': { color: '#E0A343', bgColor: 'rgba(224, 163, 67, 0.16)', icon: 'Receipt', label: '可報銷代墊' },
+  '可報銷/代墊費用': { color: '#E0A343', bgColor: 'rgba(224, 163, 67, 0.16)', icon: 'Receipt', label: '可報銷/代墊費用' },
   '內部轉帳': { color: '#89B4E0', bgColor: 'rgba(137, 180, 224, 0.16)', icon: 'ArrowLeftRight', label: '內部轉帳' },
 };
 

@@ -147,11 +147,13 @@ export default function BudgetScreen() {
         baseCurrency,
         exchangeRates,
         todayStr,
+        excludedFlowCategories: settings.excludedFlowCategories,
       }),
     [
       transactions,
       settings.categories,
       settings.budgetConfig,
+      settings.excludedFlowCategories,
       yearMonth,
       baseCurrency,
       exchangeRates,

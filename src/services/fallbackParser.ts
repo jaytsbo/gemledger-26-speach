@@ -70,6 +70,12 @@ const INCOME_KEYWORDS = [
   '退款',
   '代墊款歸還',
   '代墊回收',
+  '報銷入帳',
+  '報銷收回',
+  '還我',
+  '還錢',
+  '歸還',
+  '收回',
   '利息',
   '領錢',
   '投資收益',
@@ -131,7 +137,7 @@ const EXPENSE_INFERENCE_RULES: Array<[RegExp, string]> = [
  * 本地解析純文字輸入，確保使用者的記帳流程完全不中斷。
  */
 const REIMBURSEMENT_PENDING_REGEX = /(代墊|幫[^，,。、\s]{0,6}墊|先墊)/;
-const REIMBURSEMENT_RECOVERY_REGEX = /(代墊回收|歸還|還錢|收回)/;
+const REIMBURSEMENT_RECOVERY_REGEX = /(代墊回收|報銷入帳|報銷收回|歸還|還錢|還我|收回)/;
 const HASHTAG_REGEX = /#([^\s#，,、。！!？?]+)/g;
 
 function extractTagsFromMessage(msg: string): { tags: string[]; strippedMsg: string } {
@@ -177,8 +183,22 @@ function matchCategoryForText(
   const isRecovery = REIMBURSEMENT_RECOVERY_REGEX.test(text);
   const isReimbPending = !isIncome && !isRecovery && REIMBURSEMENT_PENDING_REGEX.test(text);
 
-  if (isReimbPending && validCategories.includes('代墊款')) {
-    return { category: '代墊款', isPendingReimbursement: true, explicitlyMatched: true };
+  if (isReimbPending) {
+    if (validCategories.includes('可報銷/代墊費用')) {
+      return { category: '可報銷/代墊費用', isPendingReimbursement: true, explicitlyMatched: true };
+    }
+    if (validCategories.includes('代墊款')) {
+      return { category: '代墊款', isPendingReimbursement: true, explicitlyMatched: true };
+    }
+  }
+
+  if ((isIncome || isRecovery) && isRecovery) {
+    if (validCategories.includes('可報銷/代墊費用')) {
+      return { category: '可報銷/代墊費用', isPendingReimbursement: false, explicitlyMatched: true };
+    }
+    if (validCategories.includes('代墊回收')) {
+      return { category: '代墊回收', isPendingReimbursement: false, explicitlyMatched: true };
+    }
   }
 
   let matchedCategory = isIncome
@@ -202,7 +222,7 @@ function matchCategoryForText(
   let explicitCategoryMatched = false;
   for (const cat of sortedCategories) {
     if (cleanMsgForCat.toLowerCase().includes(cat.toLowerCase())) {
-      if (isIncome && !['收入', '投資', '代墊回收', '初始資產'].includes(cat)) {
+      if (isIncome && !['收入', '投資', '代墊回收', '可報銷/代墊費用', '初始資產'].includes(cat)) {
         continue;
       }
       matchedCategory = cat;
@@ -222,7 +242,9 @@ function matchCategoryForText(
   }
 
   const finalPending =
-    !isIncome && !isRecovery && (matchedCategory === '代墊款' || isReimbPending);
+    !isIncome &&
+    !isRecovery &&
+    (matchedCategory === '可報銷/代墊費用' || matchedCategory === '代墊款' || isReimbPending);
 
   return {
     category: matchedCategory,
