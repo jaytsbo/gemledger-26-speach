@@ -4,7 +4,8 @@ import { ApiService } from '../src/services/apiService';
 import { DEFAULT_SETTINGS, Database } from '../src/services/database';
 import { DEFAULT_FILTERS, useLedgerStore } from '../src/store/useLedgerStore';
 import { ProjectLedger, RecurringRule, Transaction } from '../src/types/ledger';
-import { computeAccountStats, computeKPIStats } from '../src/utils/analytics';
+import { computeAccountStats, computeKPIStats, groupTransactionsByDate } from '../src/utils/analytics';
+import { groupTransactionsForDisplay } from '../src/utils/splitGroupDisplay';
 import { DEFAULT_EXCHANGE_RATES } from '../src/utils/currency';
 import { computeMonthlyBudgetSummary } from '../src/utils/budget';
 import {
@@ -524,5 +525,95 @@ describe('Database round-trip, Store filters & settleReimbursement end-to-end', 
     assert.equal(settlementTx.amount, 1500);
     assert.equal(settlementTx.projectId, 'proj-trip');
     assert.deepEqual(settlementTx.tags, ['京都', '聚餐']);
+  });
+});
+
+describe('groupTransactionsForDisplay (collapsible split groups)', () => {
+  it('folds >=2 items with same splitGroupId into one expandable group row and keeps single items unwrapped', () => {
+    const txs: Transaction[] = [
+      {
+        id: 1,
+        date: '2026-12-19',
+        time: '21:47',
+        account: '現金',
+        name: '天龍牌EVA輕量前開式速乾風雨衣-灰2XL',
+        category: '衣',
+        currency: 'TWD',
+        amount: -399,
+        note: '寶雅國際股份有限公司霧峰中正二分公司 GU41524367',
+        splitGroupId: 'split_poya',
+        invoiceNo: 'GU41524367',
+      },
+      {
+        id: 2,
+        date: '2026-12-19',
+        time: '21:47',
+        account: '現金',
+        name: '莫蘭迪純棉浴巾-藍65*138cm',
+        category: '可報銷/代墊費用',
+        currency: 'TWD',
+        amount: -199,
+        note: '寶雅國際股份有限公司霧峰中正二分公司 GU41524367',
+        splitGroupId: 'split_poya',
+        reimbursementStatus: 'pending',
+        invoiceNo: 'GU41524367',
+      },
+      {
+        id: 3,
+        date: '2026-12-19',
+        time: '21:47',
+        account: '現金',
+        name: '統一藥品DIY自我檢測驗孕試紙',
+        category: '可報銷/代墊費用',
+        currency: 'TWD',
+        amount: -138,
+        note: '寶雅國際股份有限公司霧峰中正二分公司 GU41524367',
+        splitGroupId: 'split_poya',
+        reimbursementStatus: 'pending',
+        invoiceNo: 'GU41524367',
+      },
+      {
+        id: 4,
+        date: '2026-12-19',
+        time: '12:00',
+        account: '現金',
+        name: '單筆午餐',
+        category: '食',
+        currency: 'TWD',
+        amount: -120,
+        note: '',
+        splitGroupId: 'solo_group_after_filter',
+      },
+    ];
+
+    const displaySections = groupTransactionsForDisplay(
+      groupTransactionsByDate(txs),
+      'TWD',
+      DEFAULT_EXCHANGE_RATES,
+    );
+    assert.equal(displaySections.length, 1);
+    const rows = displaySections[0].data;
+    assert.equal(rows.length, 2);
+
+    const groupRow = rows[0];
+    assert.equal(groupRow.kind, 'splitGroup');
+    if (groupRow.kind === 'splitGroup') {
+      assert.equal(groupRow.totalAmount, -736);
+      assert.equal(groupRow.items.length, 3);
+      assert.equal(groupRow.pendingCount, 2);
+      assert.deepEqual(
+        [...groupRow.categories].sort(),
+        ['衣', '可報銷/代墊費用'].sort(),
+      );
+      assert.equal(groupRow.account, '現金');
+      assert.ok(groupRow.title.includes('寶雅國際股份有限公司霧峰中正二分公司'));
+      assert.ok(groupRow.sharedNote.includes('GU41524367'));
+    }
+
+    const soloRow = rows[1];
+    assert.equal(soloRow.kind, 'single');
+    if (soloRow.kind === 'single') {
+      assert.equal(soloRow.transaction.id, 4);
+    }
   });
 });

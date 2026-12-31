@@ -196,6 +196,7 @@ export interface AIParsedDraft {
   projectId?: string;
   splitGroupId?: string;
   reimbursementStatus?: 'pending' | 'settled';
+  invoiceNo?: string;
 }
 
 export type GeminiFailureCode =
@@ -224,6 +225,7 @@ export interface AIBookkeeperResponse {
   errorType?: string;
   modelUsed?: string;
   elapsedMs?: number;
+  attemptCount?: number;
 }
 
 export interface AiChatMessage {
@@ -238,6 +240,7 @@ export interface AiChatMessage {
   fallbackReason?: string;
   modelUsed?: string;
   elapsedMs?: number;
+  attemptCount?: number;
   createdAt?: string;
 }
 

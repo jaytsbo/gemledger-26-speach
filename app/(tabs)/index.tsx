@@ -34,6 +34,7 @@ import {
 } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NetWorthHeroCard } from '@/components/NetWorthHeroCard';
+import { SplitGroupCard } from '@/components/SplitGroupCard';
 import { TransactionCard } from '@/components/TransactionCard';
 import { ChiikawaCharacterSprite } from '@/components/chiikawa/ChiikawaCharacterSprite';
 import { CyberNeuralBackground } from '@/components/ui/CyberNeuralBackground';
@@ -46,13 +47,17 @@ import { useLedgerStore } from '@/store/useLedgerStore';
 import { useAppTheme } from '@/theme/ThemeContext';
 import { Transaction } from '@/types/ledger';
 import {
-  DateGroupedSection,
   HomeTimeMode,
   computeKPIStats,
   deriveHomeTimeSelection,
   extractAvailableTimeBuckets,
   groupTransactionsByDate,
 } from '@/utils/analytics';
+import {
+  DisplayDateSection,
+  groupTransactionsForDisplay,
+  LedgerDisplayRow,
+} from '@/utils/splitGroupDisplay';
 import { computeMonthlyBudgetSummary } from '@/utils/budget';
 import { getLocalDateOffset } from '@/utils/dateTime';
 import { isMascotVisible } from '@/utils/chiikawaCompanion';
@@ -314,9 +319,20 @@ export default function HomeScreen() {
     router.push('/(tabs)/budget' as Href);
   }, [router]);
 
-  const sections = useMemo(
-    () => groupTransactionsByDate(displayTransactions),
-    [displayTransactions],
+  const displaySections = useMemo(
+    () =>
+      groupTransactionsForDisplay(
+        groupTransactionsByDate(displayTransactions),
+        baseCurrency,
+        exchangeRates,
+      ),
+    [displayTransactions, baseCurrency, exchangeRates],
+  );
+
+  const isWeb = Platform.OS === 'web';
+  const totalDisplayCells = useMemo(
+    () => displaySections.reduce((sum, s) => sum + s.data.length + 2, 0),
+    [displaySections],
   );
 
   const {
@@ -1052,18 +1068,10 @@ export default function HomeScreen() {
     ],
   );
 
-  const keyExtractor = useCallback((item: Transaction, index: number) => {
-    if (item.id !== undefined && item.id !== null && String(item.id).trim() !== '') {
-      return `tx-id-${item.id}`;
-    }
-    if (item.rowNumber !== undefined && item.rowNumber !== null) {
-      return `tx-row-${item.rowNumber}`;
-    }
-    return `tx-fallback-${item.date}-${item.time}-${index}`;
-  }, []);
+  const keyExtractor = useCallback((item: LedgerDisplayRow) => item.key, []);
 
   const renderSectionHeader = useCallback(
-    ({ section }: { section: DateGroupedSection }) => {
+    ({ section }: { section: DisplayDateSection }) => {
       const { title, badge } = formatDateHeader(section.date, todayKey, yesterdayKey);
       return (
         <View style={styles.sectionHeader}>
@@ -1116,13 +1124,21 @@ export default function HomeScreen() {
   );
 
   const renderItem = useCallback(
-    ({ item }: { item: Transaction }) => (
+    ({ item }: { item: LedgerDisplayRow }) => (
       <View style={styles.txItemWrapper}>
-        <TransactionCard
-          transaction={item}
-          baseCurrency={baseCurrency}
-          exchangeRates={exchangeRates}
-        />
+        {item.kind === 'splitGroup' ? (
+          <SplitGroupCard
+            group={item}
+            baseCurrency={baseCurrency}
+            exchangeRates={exchangeRates}
+          />
+        ) : (
+          <TransactionCard
+            transaction={item.transaction}
+            baseCurrency={baseCurrency}
+            exchangeRates={exchangeRates}
+          />
+        )}
       </View>
     ),
     [baseCurrency, exchangeRates],
@@ -1134,13 +1150,14 @@ export default function HomeScreen() {
       style={[styles.safeArea, { backgroundColor: colors.background }]}
     >
       <CyberNeuralBackground />
-      <SectionList<Transaction, DateGroupedSection>
-        style={styles.transparentBg}
-        sections={sections}
+      <SectionList<LedgerDisplayRow, DisplayDateSection>
+        style={[styles.transparentBg, styles.sectionList]}
+        sections={displaySections}
         keyExtractor={keyExtractor}
-        initialNumToRender={12}
-        maxToRenderPerBatch={10}
-        windowSize={7}
+        initialNumToRender={isWeb ? Math.max(totalDisplayCells, 60) : 12}
+        maxToRenderPerBatch={isWeb ? 60 : 10}
+        windowSize={isWeb ? 21 : 7}
+        removeClippedSubviews={false}
         stickySectionHeadersEnabled={false}
         ListHeaderComponent={listHeader}
         contentContainerStyle={styles.listContainer}
@@ -1435,6 +1452,9 @@ const styles = StyleSheet.create({
   },
   transparentBg: {
     backgroundColor: 'transparent',
+  },
+  sectionList: {
+    flex: 1,
   },
   listContainer: {
     width: '100%',

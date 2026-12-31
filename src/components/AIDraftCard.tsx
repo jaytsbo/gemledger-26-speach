@@ -191,12 +191,17 @@ export const AIDraftCard = React.memo(function AIDraftCard({
 
     const signedAmount = editIsExpense ? -parsedNum : parsedNum;
     const normalizedTags = normalizeTags(editTagsText);
+    const hasUnifiedReimb = categories.includes('可報銷/代墊費用');
+    const finalCategory =
+      editIsExpense && editReimbPending && hasUnifiedReimb
+        ? '可報銷/代墊費用'
+        : editCategory;
     const nextReimbStatus: 'pending' | 'settled' | undefined =
       editIsExpense &&
       (editReimbPending ||
-        editCategory === '可報銷/代墊費用' ||
-        editCategory === '代墊款' ||
-        editCategory === '可報銷代墊')
+        finalCategory === '可報銷/代墊費用' ||
+        finalCategory === '代墊款' ||
+        finalCategory === '可報銷代墊')
         ? 'pending'
         : draft.reimbursementStatus === 'settled'
           ? 'settled'
@@ -206,7 +211,7 @@ export const AIDraftCard = React.memo(function AIDraftCard({
       name: editName.trim() || draft.name || '消費項目',
       amount: signedAmount,
       currency: editCurrency,
-      category: editCategory,
+      category: finalCategory,
       account: editAccount,
       date: cleanDate,
       time: cleanTime,
@@ -867,7 +872,15 @@ export const AIDraftCard = React.memo(function AIDraftCard({
             <SpringPressable
               pressedScale={0.97}
               haptic="selection"
-              onPress={() => setEditReimbPending((prev) => !prev)}
+              onPress={() => {
+                setEditReimbPending((prev) => {
+                  const next = !prev;
+                  if (next && categories.includes('可報銷/代墊費用')) {
+                    setEditCategory('可報銷/代墊費用');
+                  }
+                  return next;
+                });
+              }}
               accessibilityRole="button"
               accessibilityState={{ selected: editReimbPending }}
               style={[

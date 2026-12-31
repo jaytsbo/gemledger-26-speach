@@ -95,6 +95,14 @@ export const DEFAULT_EXCLUDED_FLOW_CATEGORIES = [
   '可報銷/代墊費用',
 ] as const;
 
+const STANDARD_LEDGER_MARKER_CATS = new Set([
+  '內部轉帳',
+  '初始資產',
+  '食',
+  '醫療/雜項',
+  '收入',
+]);
+
 function migrateLegacyReimbursementCategories(categories: string[]): string[] {
   const out: string[] = [];
   let seenUnified = false;
@@ -110,6 +118,14 @@ function migrateLegacyReimbursementCategories(categories: string[]): string[] {
     }
     if (!out.includes(clean)) {
       out.push(clean);
+    }
+  }
+  if (!seenUnified && out.some((c) => STANDARD_LEDGER_MARKER_CATS.has(c))) {
+    const transferIdx = out.indexOf('內部轉帳');
+    if (transferIdx >= 0) {
+      out.splice(transferIdx, 0, '可報銷/代墊費用');
+    } else {
+      out.push('可報銷/代墊費用');
     }
   }
   return out;
@@ -650,6 +666,7 @@ function sanitizeAiDraft(raw: unknown): AIParsedDraft | null {
   const projectId = sanitizeOptionalStr(obj.projectId);
   const splitGroupId = sanitizeOptionalStr(obj.splitGroupId);
   const reimbursementStatus = sanitizeReimbursementStatus(obj.reimbursementStatus);
+  const invoiceNo = sanitizeOptionalStr(obj.invoiceNo);
   return {
     name: obj.name,
     amount: Object.is(obj.amount, -0) ? 0 : obj.amount,
@@ -663,6 +680,7 @@ function sanitizeAiDraft(raw: unknown): AIParsedDraft | null {
     ...(projectId ? { projectId } : {}),
     ...(splitGroupId ? { splitGroupId } : {}),
     ...(reimbursementStatus ? { reimbursementStatus } : {}),
+    ...(invoiceNo ? { invoiceNo } : {}),
   };
 }
 
@@ -722,6 +740,13 @@ function sanitizeAiChatMessage(raw: unknown): AiChatMessage | null {
   }
   if (typeof obj.elapsedMs === 'number' && Number.isFinite(obj.elapsedMs) && obj.elapsedMs >= 0) {
     clean.elapsedMs = obj.elapsedMs;
+  }
+  if (
+    typeof obj.attemptCount === 'number' &&
+    Number.isInteger(obj.attemptCount) &&
+    obj.attemptCount >= 1
+  ) {
+    clean.attemptCount = obj.attemptCount;
   }
   if (typeof obj.createdAt === 'string') {
     clean.createdAt = obj.createdAt;

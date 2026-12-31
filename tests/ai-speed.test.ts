@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { MODELS_CASCADE } from '../src/services/apiService';
-import { DEFAULT_SETTINGS } from '../src/services/database';
+import { DEFAULT_SETTINGS, Database, MOCK_STORAGE_KEYS } from '../src/services/database';
 import {
   BOOKKEEPER_LITE_RESPONSE_SCHEMA,
+  BOOKKEEPER_LITE_WITH_PROJECT_SCHEMA,
   BOOKKEEPER_RESPONSE_SCHEMA,
   callGeminiDirectWithKey,
   GEMINI_MAX_OUTPUT_TOKENS,
@@ -115,11 +116,100 @@ describe('Gemini Direct Speed Optimization & Adaptive Downgrade', () => {
 
     const sysPrompt: string = parsedBody.systemInstruction.parts[0].text;
     assert.match(sysPrompt, /≤20字/);
-    assert.match(sysPrompt, /🗣️ 聽到：「/);
-    assert.match(sysPrompt, /≤15字/);
+    assert.equal(sysPrompt.includes('🗣️ 聽到：「'), false);
     assert.match(sysPrompt, /正數/);
     assert.match(sysPrompt, /負數/);
     assert.match(sysPrompt, /白名單/);
+  });
+
+  it('includes voice prefix instruction only on audio requests and fixes voice reimbursement category/pending', async () => {
+    let capturedBody = '';
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      capturedBody = String(init?.body ?? '');
+      return makeGeminiOkResponse('🗣️ 聽到：「幫朋友代墊500飯錢」\n已幫您記錄代墊費用。', [
+        {
+          name: '代墊飯錢',
+          amount: -500,
+          currency: 'TWD',
+          category: '醫療/雜項',
+          account: '現金',
+          date: '2026-12-31',
+          time: '15:39',
+          note: '幫朋友代墊',
+        },
+      ]);
+    }) as typeof fetch;
+
+    const audioRes = await callGeminiDirectWithKey(
+      'AIzaAudioReimbKey',
+      '',
+      'ZmFrZUF1ZGlv',
+      'audio/m4a',
+      DEFAULT_SETTINGS,
+      '2026-12-31',
+      '15:39',
+      MODELS_CASCADE,
+      { retryDelayMs: 0 },
+    );
+
+    const parsedBody = JSON.parse(capturedBody);
+    const sysPrompt: string = parsedBody.systemInstruction.parts[0].text;
+    assert.match(sysPrompt, /🗣️ 聽到：「/);
+    assert.equal(audioRes.parsedTransactions[0].category, '可報銷/代墊費用');
+    assert.equal(audioRes.parsedTransactions[0].reimbursementStatus, 'pending');
+
+    // Even if custom categories lack 可報銷/代墊費用, still assign unified category and pending status
+    const noReimbCatSettings = {
+      ...DEFAULT_SETTINGS,
+      categories: ['食', '醫療/雜項', '內部轉帳'],
+    };
+    const fallbackCatRes = await callGeminiDirectWithKey(
+      'AIzaNoReimbCatKey',
+      '幫朋友代墊500飯錢',
+      null,
+      null,
+      noReimbCatSettings,
+      '2026-12-31',
+      '15:39',
+      MODELS_CASCADE,
+      { retryDelayMs: 0 },
+    );
+    assert.equal(fallbackCatRes.parsedTransactions[0].category, '可報銷/代墊費用');
+    assert.equal(fallbackCatRes.parsedTransactions[0].reimbursementStatus, 'pending');
+  });
+
+  it('auto-seeds 可報銷/代墊費用 in legacy saved settings missing reimbursement categories', async () => {
+    const store = new Map<string, string>();
+    const prevLocalStorage = (globalThis as any).localStorage;
+    (globalThis as any).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    };
+    try {
+      store.set(
+        MOCK_STORAGE_KEYS.CUSTOM_SETTINGS,
+        JSON.stringify({
+          accounts: ['現金'],
+          categories: ['食', '醫療/雜項', '內部轉帳'],
+          currencies: ['TWD'],
+          baseCurrency: 'TWD',
+        }),
+      );
+      const loaded = await Database.getSettings();
+      assert.deepEqual(loaded.categories, ['食', '醫療/雜項', '可報銷/代墊費用', '內部轉帳']);
+      assert.ok(loaded.excludedFlowCategories?.includes('可報銷/代墊費用'));
+    } finally {
+      if (prevLocalStorage === undefined) {
+        delete (globalThis as any).localStorage;
+      } else {
+        (globalThis as any).localStorage = prevLocalStorage;
+      }
+    }
   });
 
   it('reuses serialized payload across cascade attempts when capabilities match', async () => {
@@ -453,28 +543,23 @@ describe('Gemini Direct Speed Optimization & Adaptive Downgrade', () => {
     assert.equal(res.fallbackReason, 'BAD_REQUEST_400');
   });
 
-  it('routes simple vs extended prompts between lite and full schemas', async () => {
+  it('uses lite schema when no projects exist, and attaches only projectId when active projects exist', async () => {
     const settingsWithProject = {
       ...DEFAULT_SETTINGS,
       projects: [{ id: 'proj_jp', name: '日本行', color: '#047857' }],
     };
-    assert.equal(needsExtendedAiSchema('午餐牛肉麵 150 現金', settingsWithProject), false);
-    assert.equal(needsExtendedAiSchema('咖啡 90', settingsWithProject), false);
-    assert.equal(needsExtendedAiSchema('午餐 150 #聚餐', settingsWithProject), true);
-    assert.equal(needsExtendedAiSchema('全聯 1000 拆 600 食 400 日用品', settingsWithProject), true);
-    assert.equal(needsExtendedAiSchema('高鐵 1490 可報銷/代墊費用', settingsWithProject), true);
-    assert.equal(needsExtendedAiSchema('拉麵 300 日本行', settingsWithProject), true);
 
+    // 1. No active projects -> pure 8-field lite schema, no projectId or 專案清單
     let capturedBody = '';
     globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
       capturedBody = String(init?.body ?? '');
-      return makeGeminiOkResponse('已記下報銷', [
+      return makeGeminiOkResponse('已記下午餐', [
         {
-          name: '高鐵',
-          amount: -1490,
+          name: '便當',
+          amount: -110,
           currency: 'TWD',
-          category: '可報銷/代墊費用',
-          account: '國泰世華',
+          category: '食',
+          account: '現金',
           date: '2026-11-20',
           time: '12:00',
           note: '',
@@ -482,9 +567,42 @@ describe('Gemini Direct Speed Optimization & Adaptive Downgrade', () => {
       ]);
     }) as typeof fetch;
 
+    await callGeminiDirectWithKey(
+      'AIzaNoProjKey',
+      '便當 110',
+      null,
+      null,
+      DEFAULT_SETTINGS,
+      '2026-11-20',
+      '12:00',
+      MODELS_CASCADE,
+      { retryDelayMs: 0 },
+    );
+    const noProjBody = JSON.parse(capturedBody);
+    assert.deepEqual(noProjBody.generationConfig.responseSchema, BOOKKEEPER_LITE_RESPONSE_SCHEMA);
+    assert.equal(noProjBody.systemInstruction.parts[0].text.includes('專案清單:'), false);
+
+    // 2. Active project -> 9-field lite+project schema (no tags/splitGroupKey/reimbursementStatus), AI projectId preserved
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      capturedBody = String(init?.body ?? '');
+      return makeGeminiOkResponse('已記下代墊', [
+        {
+          name: '東京拉麵代墊',
+          amount: -500,
+          currency: 'TWD',
+          category: '食',
+          account: '現金',
+          date: '2026-11-20',
+          time: '12:00',
+          note: '',
+          projectId: 'proj_jp',
+        },
+      ]);
+    }) as typeof fetch;
+
     const res = await callGeminiDirectWithKey(
       'AIzaExtKey',
-      '高鐵 1490 可報銷/代墊費用',
+      '東京幫朋友代墊 500 飯錢 #聚餐',
       null,
       null,
       settingsWithProject,
@@ -495,12 +613,133 @@ describe('Gemini Direct Speed Optimization & Adaptive Downgrade', () => {
     );
 
     const parsedBody = JSON.parse(capturedBody);
-    assert.deepEqual(parsedBody.generationConfig.responseSchema, BOOKKEEPER_RESPONSE_SCHEMA);
+    assert.deepEqual(parsedBody.generationConfig.responseSchema, BOOKKEEPER_LITE_WITH_PROJECT_SCHEMA);
+    const sysPrompt: string = parsedBody.systemInstruction.parts[0].text;
+    assert.equal(sysPrompt.includes('splitGroupKey'), false);
+    assert.equal(sysPrompt.includes('專案清單:'), true);
+
     assert.equal(res.parsedTransactions[0].category, '可報銷/代墊費用');
     assert.equal(res.parsedTransactions[0].reimbursementStatus, 'pending');
+    assert.deepEqual(res.parsedTransactions[0].tags, ['聚餐']);
+    assert.equal(res.parsedTransactions[0].projectId, 'proj_jp');
+    assert.equal(res.attemptCount, 1);
+
+    // 3. Split inputs with active project still use lite+project (no 12-field bloat), keeping reimbursement normalization
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      capturedBody = String(init?.body ?? '');
+      return makeGeminiOkResponse('已記下分帳', [
+        {
+          name: '全聯食材',
+          amount: -600,
+          currency: 'TWD',
+          category: '食',
+          account: 'LINE Pay',
+          date: '2026-11-20',
+          time: '12:00',
+          note: '',
+        },
+        {
+          name: '代墊日用品',
+          amount: -400,
+          currency: 'TWD',
+          category: '食',
+          account: 'LINE Pay',
+          date: '2026-11-20',
+          time: '12:00',
+          note: '',
+          reimbursementStatus: 'pending',
+        },
+      ]);
+    }) as typeof fetch;
+
+    const splitRes = await callGeminiDirectWithKey(
+      'AIzaSplitKey',
+      '全聯 1000 拆 600 食 400 代墊',
+      null,
+      null,
+      settingsWithProject,
+      '2026-11-20',
+      '12:00',
+      MODELS_CASCADE,
+      { retryDelayMs: 0 },
+    );
+    const splitBody = JSON.parse(capturedBody);
+    assert.deepEqual(splitBody.generationConfig.responseSchema, BOOKKEEPER_LITE_WITH_PROJECT_SCHEMA);
+    assert.equal(splitRes.parsedTransactions[0].category, '食');
+    assert.equal(splitRes.parsedTransactions[1].category, '可報銷/代墊費用');
+    assert.equal(splitRes.parsedTransactions[1].reimbursementStatus, 'pending');
+    assert.ok(splitRes.parsedTransactions[0].splitGroupId);
+    assert.equal(
+      splitRes.parsedTransactions[0].splitGroupId,
+      splitRes.parsedTransactions[1].splitGroupId,
+    );
   });
 
-  it('cascades immediately to the next model on HTTP 429 without same-model retry', async () => {
+  it('auto-splits multi-item receipt images, links shared splitGroupId, and extracts invoiceNo using lite schema', async () => {
+    let capturedBody = '';
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      capturedBody = String(init?.body ?? '');
+      return makeGeminiOkResponse('已拆成 3 筆寶雅發票明細', [
+        {
+          name: '統一藥品DIY自我檢測驗孕試紙',
+          amount: -138,
+          currency: 'TWD',
+          category: '醫療/雜項',
+          account: '現金',
+          date: '2026-12-19',
+          time: '21:47',
+          note: '寶雅 GU41524367',
+        },
+        {
+          name: '莫蘭迪純棉浴巾-藍',
+          amount: -199,
+          currency: 'TWD',
+          category: '住',
+          account: '現金',
+          date: '2026-12-19',
+          time: '21:47',
+          note: '寶雅 GU41524367',
+        },
+        {
+          name: '天龍牌EVA輕量前開式速乾風雨衣',
+          amount: -399,
+          currency: 'TWD',
+          category: '衣',
+          account: '現金',
+          date: '2026-12-19',
+          time: '21:47',
+          note: '寶雅 GU41524367',
+        },
+      ]);
+    }) as typeof fetch;
+
+    const res = await callGeminiDirectWithKey(
+      'AIzaReceiptKey',
+      '',
+      'ZmFrZUltYWdl',
+      'image/jpeg',
+      DEFAULT_SETTINGS,
+      '2026-12-31',
+      '14:58',
+      MODELS_CASCADE,
+      { retryDelayMs: 0 },
+    );
+
+    const parsedBody = JSON.parse(capturedBody);
+    assert.deepEqual(parsedBody.generationConfig.responseSchema, BOOKKEEPER_LITE_RESPONSE_SCHEMA);
+    const sysPrompt: string = parsedBody.systemInstruction.parts[0].text;
+    assert.match(sysPrompt, /依各品項拆成多筆/);
+
+    assert.equal(res.parsedTransactions.length, 3);
+    const groupId = res.parsedTransactions[0].splitGroupId;
+    assert.ok(groupId);
+    for (const tx of res.parsedTransactions) {
+      assert.equal(tx.splitGroupId, groupId);
+      assert.equal(tx.invoiceNo, 'GU41524367');
+    }
+  });
+
+  it('cascades immediately on HTTP 429, puts model on cooldown for next call, and tracks attemptCount', async () => {
     const requestedUrls: string[] = [];
     globalThis.fetch = (async (input: string | URL | Request) => {
       const url = String(input);
@@ -535,9 +774,28 @@ describe('Gemini Direct Speed Optimization & Adaptive Downgrade', () => {
     );
 
     assert.equal(res.modelUsed, MODELS_CASCADE[1]);
+    assert.equal(res.attemptCount, 2);
     assert.equal(requestedUrls.length, 2);
     assert.ok(requestedUrls[0].includes(MODELS_CASCADE[0]));
     assert.ok(requestedUrls[1].includes(MODELS_CASCADE[1]));
+
+    // Subsequent call must skip cooled-down model[0] and hit model[1] directly in 1 attempt
+    requestedUrls.length = 0;
+    const second = await callGeminiDirectWithKey(
+      'AIzaRateLimitKey',
+      '紅茶 40',
+      null,
+      null,
+      DEFAULT_SETTINGS,
+      '2026-11-20',
+      '09:05',
+      MODELS_CASCADE,
+      { retryDelayMs: 5000 },
+    );
+    assert.equal(second.modelUsed, MODELS_CASCADE[1]);
+    assert.equal(second.attemptCount, 1);
+    assert.equal(requestedUrls.length, 1);
+    assert.ok(requestedUrls[0].includes(MODELS_CASCADE[1]));
   });
 
   it('persists adaptive downgrade cache in localStorage and clears it on reset', async () => {

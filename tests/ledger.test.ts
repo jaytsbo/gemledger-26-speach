@@ -7,6 +7,7 @@ import {
   callGeminiDirectWithKey,
   clearUserGeminiApiKey,
   loadUserGeminiApiKey,
+  resetModelCapabilitiesCache,
   saveUserGeminiApiKey,
   SecureStoreLike,
 } from '../src/services/geminiDirectService';
@@ -692,6 +693,7 @@ describe('Gemini Direct, Key Storage & Connection Test', () => {
   beforeEach(async () => {
     storage = installMockLocalStorage();
     storage.clear();
+    resetModelCapabilitiesCache();
     await clearUserGeminiApiKey();
     ApiService.clearCache();
   });
@@ -700,6 +702,7 @@ describe('Gemini Direct, Key Storage & Connection Test', () => {
     globalThis.fetch = originalFetch;
     storage = installMockLocalStorage();
     storage.clear();
+    resetModelCapabilitiesCache();
     await clearUserGeminiApiKey();
   });
 

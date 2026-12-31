@@ -175,6 +175,7 @@ function toTransactionInputFromDraft(draft: AIParsedDraft): TransactionInput {
     ...(draft.projectId ? { projectId: draft.projectId } : {}),
     ...(draft.splitGroupId ? { splitGroupId: draft.splitGroupId } : {}),
     ...(reimbStatus ? { reimbursementStatus: reimbStatus } : {}),
+    ...(draft.invoiceNo ? { invoiceNo: draft.invoiceNo } : {}),
   };
 }
 
@@ -659,11 +660,12 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
             fallbackReason: res.fallbackReason,
             modelUsed: res.modelUsed,
             elapsedMs,
+            attemptCount: res.attemptCount,
             createdAt: new Date().toISOString(),
           };
 
           console.log(
-            `[QuickAdd/handleSendAI] Response - Drafts:${drafts.length}, Fallback:${Boolean(res.isFallback)}, Model:${res.modelUsed ?? 'none'}, ElapsedMs:${elapsedMs}`,
+            `[QuickAdd/handleSendAI] Response - Drafts:${drafts.length}, Fallback:${Boolean(res.isFallback)}, Model:${res.modelUsed ?? 'none'}, ElapsedMs:${elapsedMs}, Attempts:${res.attemptCount ?? 1}`,
           );
 
           setAiChatMessages((prev) => [...prev, assistantMsg]);
@@ -763,11 +765,12 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           fallbackReason: res.fallbackReason,
           modelUsed: res.modelUsed,
           elapsedMs,
+          attemptCount: res.attemptCount,
           createdAt: new Date().toISOString(),
         };
 
         console.log(
-          `[QuickAdd/handleFinishVoice] Response - Drafts:${assistantMsg.drafts?.length ?? 0}, Fallback:${Boolean(res.isFallback)}, Model:${res.modelUsed ?? 'none'}, ElapsedMs:${elapsedMs}`,
+          `[QuickAdd/handleFinishVoice] Response - Drafts:${assistantMsg.drafts?.length ?? 0}, Fallback:${Boolean(res.isFallback)}, Model:${res.modelUsed ?? 'none'}, ElapsedMs:${elapsedMs}, Attempts:${res.attemptCount ?? 1}`,
         );
         setAiChatMessages((prev) => [...prev, assistantMsg]);
         scrollToChatBottom();
@@ -1438,7 +1441,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
                             { color: colors.textSecondary },
                           ]}
                         >
-                          {`${msg.elapsedMs !== undefined ? `${(msg.elapsedMs / 1000).toFixed(1)}s · ` : ''}${msg.modelUsed || (msg.isFallback ? '離線解析' : 'AI')}`}
+                          {`${msg.elapsedMs !== undefined ? `${(msg.elapsedMs / 1000).toFixed(1)}s · ` : ''}${msg.modelUsed || (msg.isFallback ? '離線解析' : 'AI')}${(msg.attemptCount ?? 1) > 1 ? ` · 嘗試${msg.attemptCount}次` : ''}`}
                         </Text>
                       ) : null}
                     </View>

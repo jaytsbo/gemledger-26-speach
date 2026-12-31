@@ -12,6 +12,8 @@ import { fallbackParseTransaction } from './fallbackParser';
 
 const USER_GEMINI_KEY_STORAGE = 'GEMLEDGER_USER_GEMINI_API_KEY';
 const MODEL_CAP_CACHE_STORAGE = 'GEMLEDGER_GEMINI_MODEL_CAP_CACHE_V1';
+const MODEL_COOLDOWN_STORAGE = 'GEMLEDGER_GEMINI_MODEL_COOLDOWN_V1';
+const MODEL_COOLDOWN_MS = 5 * 60 * 1000;
 const GEMINI_TEST_TIMEOUT_MS = 10000;
 const GEMINI_TEXT_TIMEOUT_MS = 8000;
 const GEMINI_MEDIA_TIMEOUT_MS = 30000;
@@ -38,6 +40,32 @@ export const BOOKKEEPER_LITE_RESPONSE_SCHEMA = {
           date: { type: 'STRING' },
           time: { type: 'STRING' },
           note: { type: 'STRING' },
+        },
+        required: ['name', 'amount', 'currency', 'category', 'account', 'date', 'time', 'note'],
+      },
+    },
+  },
+  required: ['reply', 'transactions'],
+} as const;
+
+export const BOOKKEEPER_LITE_WITH_PROJECT_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    reply: { type: 'STRING' },
+    transactions: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          name: { type: 'STRING' },
+          amount: { type: 'NUMBER' },
+          currency: { type: 'STRING' },
+          category: { type: 'STRING' },
+          account: { type: 'STRING' },
+          date: { type: 'STRING' },
+          time: { type: 'STRING' },
+          note: { type: 'STRING' },
+          projectId: { type: 'STRING' },
         },
         required: ['name', 'amount', 'currency', 'category', 'account', 'date', 'time', 'note'],
       },
@@ -78,6 +106,7 @@ export const BOOKKEEPER_RESPONSE_SCHEMA = {
 export type AdaptiveGenerationField = 'thinkingConfig' | 'responseSchema';
 
 const unsupportedModelFields = new Map<string, Set<AdaptiveGenerationField>>();
+const modelCooldownUntil = new Map<string, number>();
 let capCacheHydrated = false;
 
 function hydrateModelCapabilitiesCache(): void {
@@ -86,19 +115,33 @@ function hydrateModelCapabilitiesCache(): void {
   if (!isWebStorageAvailable()) return;
   try {
     const raw = (globalThis as any).localStorage.getItem(MODEL_CAP_CACHE_STORAGE);
-    if (!raw) return;
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== 'object') return;
-    for (const [model, fields] of Object.entries(parsed)) {
-      if (!Array.isArray(fields)) continue;
-      const valid = new Set<AdaptiveGenerationField>();
-      for (const f of fields) {
-        if (f === 'thinkingConfig' || f === 'responseSchema') {
-          valid.add(f);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object') {
+        for (const [model, fields] of Object.entries(parsed)) {
+          if (!Array.isArray(fields)) continue;
+          const valid = new Set<AdaptiveGenerationField>();
+          for (const f of fields) {
+            if (f === 'thinkingConfig' || f === 'responseSchema') {
+              valid.add(f);
+            }
+          }
+          if (valid.size > 0) {
+            unsupportedModelFields.set(model, valid);
+          }
         }
       }
-      if (valid.size > 0) {
-        unsupportedModelFields.set(model, valid);
+    }
+    const rawCooldown = (globalThis as any).localStorage.getItem(MODEL_COOLDOWN_STORAGE);
+    if (rawCooldown) {
+      const parsedCooldown = JSON.parse(rawCooldown) as Record<string, unknown>;
+      const now = Date.now();
+      if (parsedCooldown && typeof parsedCooldown === 'object') {
+        for (const [model, until] of Object.entries(parsedCooldown)) {
+          if (typeof until === 'number' && Number.isFinite(until) && until > now) {
+            modelCooldownUntil.set(model, until);
+          }
+        }
       }
     }
   } catch (err) {
@@ -107,6 +150,60 @@ function hydrateModelCapabilitiesCache(): void {
       err instanceof Error ? err.message : 'unknown',
     );
   }
+}
+
+function persistModelCooldownCache(): void {
+  if (!isWebStorageAvailable()) return;
+  try {
+    const now = Date.now();
+    const obj: Record<string, number> = {};
+    for (const [model, until] of modelCooldownUntil.entries()) {
+      if (until > now) {
+        obj[model] = until;
+      } else {
+        modelCooldownUntil.delete(model);
+      }
+    }
+    if (Object.keys(obj).length > 0) {
+      (globalThis as any).localStorage.setItem(MODEL_COOLDOWN_STORAGE, JSON.stringify(obj));
+    } else {
+      (globalThis as any).localStorage.removeItem(MODEL_COOLDOWN_STORAGE);
+    }
+  } catch (err) {
+    console.warn(
+      '[GeminiDirect/persistModelCooldownCache] Failed -',
+      err instanceof Error ? err.message : 'unknown',
+    );
+  }
+}
+
+function markModelCooldown(model: string): void {
+  modelCooldownUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
+  persistModelCooldownCache();
+}
+
+function clearModelCooldown(model: string): void {
+  if (modelCooldownUntil.delete(model)) {
+    persistModelCooldownCache();
+  }
+}
+
+function orderModelsByCooldown(modelsCascade: readonly string[]): string[] {
+  const now = Date.now();
+  const healthy: string[] = [];
+  const cooledDown: string[] = [];
+  for (const model of modelsCascade) {
+    const until = modelCooldownUntil.get(model);
+    if (until !== undefined && until > now) {
+      cooledDown.push(model);
+    } else {
+      if (until !== undefined) {
+        modelCooldownUntil.delete(model);
+      }
+      healthy.push(model);
+    }
+  }
+  return [...healthy, ...cooledDown];
 }
 
 function persistModelCapabilitiesCache(): void {
@@ -129,10 +226,12 @@ function persistModelCapabilitiesCache(): void {
 
 export function resetModelCapabilitiesCache(): void {
   unsupportedModelFields.clear();
+  modelCooldownUntil.clear();
   capCacheHydrated = false;
   if (isWebStorageAvailable()) {
     try {
       (globalThis as any).localStorage.removeItem(MODEL_CAP_CACHE_STORAGE);
+      (globalThis as any).localStorage.removeItem(MODEL_COOLDOWN_STORAGE);
     } catch {
       // ignore storage cleanup errors
     }
@@ -518,8 +617,44 @@ function resolveProjectId(candidate: unknown, settings: CustomSettings): string 
   return byName?.id;
 }
 
-const EXTENDED_SCHEMA_KEYWORD_RE =
-  /(拆|平分|分帳|其中|一半|代墊|報銷|幫[^\s，,。]{0,4}墊|先墊|收回|歸還)/;
+const EXTENDED_SCHEMA_KEYWORD_RE = /(拆|平分|分帳|其中|一半)/;
+const SINGLE_REIMB_INTENT_RE = /(代墊|幫[^\s，,。、]{0,6}墊|先墊|報銷)/;
+const REIMB_RECOVERY_INTENT_RE = /(還我|還錢|歸還|收回|報銷入帳|報銷收回)/;
+const HASHTAG_RE = /#([^\s#，,、。！!？?]+)/g;
+const INVOICE_NO_RE = /\b([A-Z]{2})[- ]?(\d{8})\b/i;
+
+function extractInvoiceNo(...texts: Array<string | undefined>): string | undefined {
+  for (const raw of texts) {
+    if (!raw) continue;
+    const m = INVOICE_NO_RE.exec(raw);
+    if (m) {
+      return `${m[1].toUpperCase()}${m[2]}`;
+    }
+  }
+  return undefined;
+}
+
+function extractHashtagsFromMessage(msg?: string): string[] {
+  if (!msg || !msg.includes('#')) return [];
+  const matches: string[] = [];
+  msg.replace(HASHTAG_RE, (_full, tag: string) => {
+    matches.push(tag);
+    return ' ';
+  });
+  return normalizeTags(matches);
+}
+
+function matchActiveProjectFromMessage(
+  msg: string | undefined,
+  settings: CustomSettings,
+): string | undefined {
+  const clean = (msg || '').trim();
+  if (!clean) return undefined;
+  const active = getActiveProjects(settings).sort((a, b) => b.name.length - a.name.length);
+  if (active.length === 0) return undefined;
+  const lower = clean.toLowerCase();
+  return active.find((p) => lower.includes(p.name.toLowerCase()))?.id;
+}
 
 export function needsExtendedAiSchema(userMessage: string, settings: CustomSettings): boolean {
   const msg = (userMessage || '').trim();
@@ -540,37 +675,42 @@ function buildDirectSystemPrompt(
   currentDateStr: string,
   currentTimeStr: string,
   settings: CustomSettings,
-  useExtendedSchema = false,
+  options?: { isImage?: boolean; isAudio?: boolean },
 ): string {
+  const activeProjects = getActiveProjects(settings);
+  const hasProjects = activeProjects.length > 0;
   const lines = [
     `記帳助手。現在:${currentDateStr} ${currentTimeStr}。預設幣別:${settings.baseCurrency || 'TWD'}。`,
     `分類白名單:${JSON.stringify(settings.categories)}`,
     `帳戶白名單:${JSON.stringify(settings.accounts)}`,
   ];
-  if (!useExtendedSchema) {
-    lines.push(
-      `規則:`,
-      `1.日期時間未指定時用 ${currentDateStr} / ${currentTimeStr}（YYYY-MM-DD / HH:mm）。`,
-      `2.金額：收入為正數，支出為負數；category/account 必選白名單。`,
-      `3.reply 限一句≤20字繁中短句；語音輸入必以「🗣️ 聽到：「<≤15字摘要>」\\n」開頭再接短句。`,
-      `4.輸出JSON:{"reply":"","transactions":[{"name":"","amount":-100,"currency":"TWD","category":"","account":"","date":"${currentDateStr}","time":"${currentTimeStr}","note":""}]}`,
-    );
-    return lines.join('\n');
-  }
-
-  const activeProjects = getActiveProjects(settings);
-  if (activeProjects.length > 0) {
+  if (hasProjects) {
     lines.push(`專案清單:${JSON.stringify(activeProjects)}`);
   }
   lines.push(
     `規則:`,
     `1.日期時間未指定時用 ${currentDateStr} / ${currentTimeStr}（YYYY-MM-DD / HH:mm）。`,
-    `2.金額：收入為正數，支出為負數；category/account 必選白名單。`,
-    `3.擷取 #標籤（去除#）放入 tags；若提及專案名稱則填入對應專案清單 id 至 projectId。`,
-    `4.同一筆消費拆成多筆子項（如全聯1000拆600食、400代墊）時，子項填相同 splitGroupKey（如"g1"）。`,
-    `5.代墊或報銷一律用 category「可報銷/代墊費用」：幫人代墊/先墊填負數並加 reimbursementStatus:"pending"；對方還款/報銷入帳填正數並填實際收款 account（可與原代墊帳戶不同，如現金代墊、LINE Pay收回）。`,
-    `6.reply 限一句≤20字繁中短句；語音輸入必以「🗣️ 聽到：「<≤15字摘要>」\\n」開頭再接短句。`,
-    `7.輸出JSON:{"reply":"","transactions":[{"name":"","amount":-100,"currency":"TWD","category":"","account":"","date":"${currentDateStr}","time":"${currentTimeStr}","note":"","tags":[],"projectId":"","splitGroupKey":"","reimbursementStatus":""}]}`,
+    `2.金額：收入為正數，支出為負數；category/account 必選白名單；凡提及代墊/報銷（無論餐飲交通）category 必選「可報銷/代墊費用」。`,
+  );
+  let nextRule = 3;
+  if (hasProjects) {
+    lines.push(
+      `${nextRule}.若提及或屬於某專案（含簡稱／語音描述），填入對應專案 id 至 projectId，否則留空。`,
+    );
+    nextRule += 1;
+  }
+  if (options?.isImage) {
+    lines.push(
+      `${nextRule}.圖片為發票或收據且含多項明細時，除非使用者要求合記一筆，否則請依各品項拆成多筆 transactions（各自對應合適 category，金額加總須等於合計，日期時間用發票時間），並在 note 保留商家名與發票號碼（如 GU41524367）。`,
+    );
+    nextRule += 1;
+  }
+  const replyRule = options?.isAudio
+    ? `${nextRule}.reply 限一句≤20字繁中短句；語音輸入必以「🗣️ 聽到：「<≤15字摘要>」\\n」開頭再接短句。`
+    : `${nextRule}.reply 限一句≤20字繁中短句。`;
+  lines.push(
+    replyRule,
+    `${nextRule + 1}.輸出JSON:{"reply":"","transactions":[{"name":"","amount":-100,"currency":"TWD","category":"","account":"","date":"${currentDateStr}","time":"${currentTimeStr}","note":""${hasProjects ? ',"projectId":""' : ''}}]}`,
   );
   return lines.join('\n');
 }
@@ -594,6 +734,7 @@ function sanitizeGeminiDraft(
   settings: CustomSettings,
   currentDateStr: string,
   currentTimeStr: string,
+  options?: { userMessage?: string; replyText?: string; totalDraftCount?: number },
 ): AIParsedDraft {
   const accounts = Array.isArray(settings.accounts) ? settings.accounts : [];
   const categories = Array.isArray(settings.categories) ? settings.categories : [];
@@ -614,17 +755,59 @@ function sanitizeGeminiDraft(
           ? '醫療/雜項'
           : categories[0] || '食';
 
-  const category = matchWhitelist(draft.category, categories, categoryFallback);
-  const tags = normalizeTags(draft.tags);
-  const projectId = resolveProjectId(draft.projectId, settings);
+  const rawCategory = typeof draft.category === 'string' ? draft.category.trim() : '';
+  let category = matchWhitelist(draft.category, categories, categoryFallback);
+  const tags = normalizeTags([
+    ...normalizeTags(draft.tags),
+    ...extractHashtagsFromMessage(options?.userMessage),
+  ]);
+  const projectId =
+    resolveProjectId(draft.projectId, settings) ??
+    matchActiveProjectFromMessage(options?.userMessage, settings);
   const rawReimb = typeof draft.reimbursementStatus === 'string' ? draft.reimbursementStatus.trim() : '';
-  const reimbursementStatus: 'pending' | 'settled' | undefined =
+  let reimbursementStatus: 'pending' | 'settled' | undefined =
     rawReimb === 'pending' || rawReimb === 'settled'
       ? rawReimb
       : (category === '可報銷/代墊費用' || category === '代墊款' || category === '可報銷代墊') &&
           amount < 0
         ? 'pending'
         : undefined;
+
+  const hasUnifiedReimbCat = categories.includes('可報銷/代墊費用');
+  const hasLegacyReimbCat = categories.includes('代墊款');
+  const draftSignalText = [draft.name, draft.note, rawCategory]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .join(' ');
+  const reimbSignalText =
+    (options?.totalDraftCount ?? 1) === 1
+      ? [options?.userMessage, options?.replyText, draftSignalText]
+          .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+          .join(' ')
+      : draftSignalText;
+  const hasReimbIntent =
+    reimbursementStatus === 'pending' ||
+    reimbursementStatus === 'settled' ||
+    SINGLE_REIMB_INTENT_RE.test(reimbSignalText);
+
+  if (hasReimbIntent) {
+    if (hasUnifiedReimbCat) {
+      category = '可報銷/代墊費用';
+    } else if (hasLegacyReimbCat && category !== '代墊回收') {
+      category = '代墊款';
+    } else {
+      category = '可報銷/代墊費用';
+    }
+    if (
+      reimbursementStatus === undefined &&
+      amount < 0 &&
+      !REIMB_RECOVERY_INTENT_RE.test(reimbSignalText)
+    ) {
+      reimbursementStatus = 'pending';
+    }
+    console.log(
+      `[GeminiDirect/sanitizeGeminiDraft] ReimbCheck - RawCat:${rawCategory || 'none'}, FinalCat:${category}, Reimb:${reimbursementStatus ?? 'none'}, HasUnified:${hasUnifiedReimbCat}`,
+    );
+  }
 
   return {
     name: typeof draft.name === 'string' && draft.name.trim() ? draft.name.trim() : 'AI 記帳項目',
@@ -660,7 +843,9 @@ async function executeSingleGeminiAttempt(params: {
   attempt: number;
   canRetryTransient: boolean;
   activeFields: { thinkingConfig: boolean; responseSchema: boolean };
-  useExtendedSchema: boolean;
+  schemaMode: 'lite' | 'lite+project';
+  isImage: boolean;
+  userMessage: string;
   startedAt: number;
   timeoutMs: number;
   mediaLabel: string;
@@ -676,7 +861,9 @@ async function executeSingleGeminiAttempt(params: {
     attempt,
     canRetryTransient,
     activeFields,
-    useExtendedSchema,
+    schemaMode,
+    isImage,
+    userMessage,
     startedAt,
     timeoutMs,
     mediaLabel,
@@ -821,8 +1008,12 @@ async function executeSingleGeminiAttempt(params: {
       return k;
     });
     const keyToGroupId = new Map<string, string>();
-    const drafts = rawDrafts.map((d, i) => {
-      const base = sanitizeGeminiDraft(d, settings, currentDateStr, currentTimeStr);
+    let drafts = rawDrafts.map((d, i) => {
+      const base = sanitizeGeminiDraft(d, settings, currentDateStr, currentTimeStr, {
+        userMessage,
+        replyText: parsed.reply,
+        totalDraftCount: rawDrafts.length,
+      });
       const rawKey = rawKeys[i];
       if (rawKey && (keyCounts.get(rawKey) ?? 0) >= 2) {
         let groupId = keyToGroupId.get(rawKey);
@@ -834,9 +1025,28 @@ async function executeSingleGeminiAttempt(params: {
       }
       return base;
     });
+
+    if (
+      drafts.length >= 2 &&
+      !drafts.some((d) => Boolean(d.splitGroupId)) &&
+      (isImage || EXTENDED_SCHEMA_KEYWORD_RE.test(userMessage || ''))
+    ) {
+      const autoGroupId = generateSplitGroupId();
+      drafts = drafts.map((d) => ({ ...d, splitGroupId: autoGroupId }));
+    }
+
+    const detectedInvoiceNo = extractInvoiceNo(
+      parsed.reply,
+      ...drafts.map((d) => d.note),
+      ...drafts.map((d) => d.name),
+      userMessage,
+    );
+    if (detectedInvoiceNo) {
+      drafts = drafts.map((d) => (d.invoiceNo ? d : { ...d, invoiceNo: detectedInvoiceNo }));
+    }
     const elapsedMs = Math.max(1, Date.now() - startedAt);
     console.log(
-      `[GeminiDirect/callGeminiDirectWithKey] Success - Model:${model}, SchemaMode:${useExtendedSchema ? 'extended' : 'lite'}, ElapsedMs:${elapsedMs}, RawDrafts:${rawDrafts.length}, Drafts:${drafts.length}`,
+      `[GeminiDirect/callGeminiDirectWithKey] Success - Model:${model}, SchemaMode:${schemaMode}, ElapsedMs:${elapsedMs}, RawDrafts:${rawDrafts.length}, Drafts:${drafts.length}`,
     );
     return {
       kind: 'success',
@@ -910,13 +1120,15 @@ export async function callGeminiDirectWithKey(
   const cleanMediaBase64 = dataUrlMatch ? rawMedia.slice(dataUrlMatch[0].length).trim() : rawMedia;
   const resolvedMimeType = mimeType || dataUrlMatch?.[1] || 'image/jpeg';
   const isAudio = Boolean(resolvedMimeType.startsWith('audio/'));
+  const isImage = Boolean(cleanMediaBase64 && !isAudio);
   const timeoutMs = cleanMediaBase64
     ? (options?.mediaTimeoutMs ?? GEMINI_MEDIA_TIMEOUT_MS)
     : (options?.textTimeoutMs ?? GEMINI_TEXT_TIMEOUT_MS);
 
-  const useExtendedSchema = needsExtendedAiSchema(userMessage, settings);
-  const selectedResponseSchema = useExtendedSchema
-    ? BOOKKEEPER_RESPONSE_SCHEMA
+  const hasActiveProjects = getActiveProjects(settings).length > 0;
+  const schemaMode: 'lite' | 'lite+project' = hasActiveProjects ? 'lite+project' : 'lite';
+  const selectedResponseSchema = hasActiveProjects
+    ? BOOKKEEPER_LITE_WITH_PROJECT_SCHEMA
     : BOOKKEEPER_LITE_RESPONSE_SCHEMA;
 
   const parts: Array<Record<string, unknown>> = [];
@@ -930,12 +1142,17 @@ export async function callGeminiDirectWithKey(
   }
   const fallbackPrompt = isAudio
     ? '請聆聽這段語音並辨識消費或收入明細來記帳'
-    : '請辨識這張收據或消費明細並記帳';
+    : '請辨識這張發票或收據明細；若有多項商品請逐項拆帳並分類記帳';
   parts.push({ text: userMessage || fallbackPrompt });
 
   const systemInstruction = {
     parts: [
-      { text: buildDirectSystemPrompt(currentDateStr, currentTimeStr, settings, useExtendedSchema) },
+      {
+        text: buildDirectSystemPrompt(currentDateStr, currentTimeStr, settings, {
+          isImage,
+          isAudio,
+        }),
+      },
     ],
   };
   const contents = [{ role: 'user', parts }];
@@ -972,8 +1189,10 @@ export async function callGeminiDirectWithKey(
   let lastFailureCode: GeminiFailureCode = 'SERVER_503';
   let lastFailureDetail = '';
   let stopCascade = false;
+  let totalAttempts = 0;
 
-  for (const model of modelsCascade) {
+  const orderedModels = orderModelsByCooldown(modelsCascade);
+  for (const model of orderedModels) {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model,
     )}:generateContent`;
@@ -988,6 +1207,7 @@ export async function callGeminiDirectWithKey(
       const includeSchema = !disabled?.has('responseSchema');
       const payload = getSerializedPayload(includeThinking, includeSchema);
 
+      totalAttempts += 1;
       const outcome = await executeSingleGeminiAttempt({
         endpoint,
         payload,
@@ -999,7 +1219,9 @@ export async function callGeminiDirectWithKey(
           thinkingConfig: includeThinking,
           responseSchema: includeSchema,
         },
-        useExtendedSchema,
+        schemaMode,
+        isImage,
+        userMessage,
         startedAt,
         timeoutMs,
         mediaLabel: cleanMediaBase64 ? resolvedMimeType : 'none',
@@ -1010,7 +1232,8 @@ export async function callGeminiDirectWithKey(
       callIndex += 1;
 
       if (outcome.kind === 'success') {
-        return outcome.response;
+        clearModelCooldown(model);
+        return { ...outcome.response, attemptCount: totalAttempts };
       }
 
       if (outcome.unsupportedFields && outcome.unsupportedFields.length > 0 && downgradeRetries < 2) {
@@ -1060,6 +1283,14 @@ export async function callGeminiDirectWithKey(
         continue;
       }
 
+      if (
+        outcome.code === 'TIMEOUT' ||
+        outcome.code === 'RATE_LIMIT_429' ||
+        outcome.code === 'SERVER_503'
+      ) {
+        markModelCooldown(model);
+      }
+
       break;
     }
 
@@ -1068,11 +1299,11 @@ export async function callGeminiDirectWithKey(
 
   const elapsedMs = Math.max(1, Date.now() - startedAt);
   console.warn(
-    `[GeminiDirect/callGeminiDirectWithKey] Exhausted - Code:${lastFailureCode}, Detail:${lastFailureDetail}, ElapsedMs:${elapsedMs}, Falling back to local parser`,
+    `[GeminiDirect/callGeminiDirectWithKey] Exhausted - Code:${lastFailureCode}, Detail:${lastFailureDetail}, ElapsedMs:${elapsedMs}, Attempts:${totalAttempts}, Falling back to local parser`,
   );
   const fallback = fallbackParseTransaction(userMessage, settings, currentDateStr, currentTimeStr, {
     code: lastFailureCode,
     detail: lastFailureDetail,
   });
-  return { ...fallback, elapsedMs };
+  return { ...fallback, elapsedMs, attemptCount: totalAttempts };
 }
