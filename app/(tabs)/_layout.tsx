@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { HudReticle, MONO_FONT } from '@/components/ui/HudReticle';
 import { SpringPressable } from '@/components/ui/SpringPressable';
+import { useLedgerStore } from '@/store/useLedgerStore';
 import { useAppTheme } from '@/theme/ThemeContext';
 
 const USE_NATIVE_DRIVER = Platform.OS !== 'web';
@@ -49,6 +50,7 @@ const TAB_META: Record<string, TabMeta> = {
 function FloatingTabBar({ state, navigation }: TabBarProps) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const disableQuickManual = useLedgerStore((s) => Boolean(s.settings.disableQuickManual));
   const {
     colors,
     isDark,
@@ -227,13 +229,20 @@ function FloatingTabBar({ state, navigation }: TabBarProps) {
       longPressTriggeredRef.current = false;
       return;
     }
-    console.log('[FloatingTabBar/QuickAdd] Tap - Opening /quick-add modal');
     if (Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
     triggerPlusSpin();
+    if (disableQuickManual) {
+      console.log(
+        '[FloatingTabBar/QuickAdd] Tap - disableQuickManual=true -> Opening /quick-add in AI mode',
+      );
+      router.push({ pathname: '/quick-add', params: { mode: 'ai' } });
+      return;
+    }
+    console.log('[FloatingTabBar/QuickAdd] Tap - Opening /quick-add modal');
     router.push('/quick-add');
-  }, [router, triggerPlusSpin]);
+  }, [disableQuickManual, router, triggerPlusSpin]);
 
   const plusRotationStyle = {
     transform: [
@@ -371,7 +380,11 @@ function FloatingTabBar({ state, navigation }: TabBarProps) {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="快速記帳"
-                accessibilityHint="短按開啟極速記帳，長按 0.5 秒直接開啟 AI 智慧記帳"
+                accessibilityHint={
+                  disableQuickManual
+                    ? '開啟 AI 智慧記帳'
+                    : '短按開啟極速記帳，長按 0.5 秒直接開啟 AI 智慧記帳'
+                }
                 delayLongPress={FAB_LONG_PRESS_DELAY_MS}
                 onPressIn={handleFabPressIn}
                 onPressOut={handleFabPressOut}

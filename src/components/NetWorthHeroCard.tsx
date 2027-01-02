@@ -4,18 +4,14 @@ import {
   ActivityIndicator,
   Animated,
   Easing,
-  LayoutChangeEvent,
-  NativeScrollEvent,
-  NativeSyntheticEvent,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { ArrowRight, RefreshCw, ShieldCheck, Wallet } from 'lucide-react-native';
+import { ChevronRight, HandCoins, RefreshCw } from 'lucide-react-native';
 import Svg, {
   Circle,
   Defs,
@@ -42,17 +38,10 @@ interface NetWorthHeroCardProps {
   stats: KPIStats;
   safeToSpend?: SafeToSpendView;
   onPressSetupBudget?: () => void;
-}
-
-type HeroPageIndex = 0 | 1;
-
-interface HeroPagerProps {
-  page0: React.ReactNode;
-  page1: React.ReactNode;
-  variant: 'fintech' | 'chiikawa' | 'cyberpunk';
-  reduceMotion?: boolean;
-  requestedPage?: { page: HeroPageIndex; seq: number } | null;
-  onActivePageChange?: (page: HeroPageIndex) => void;
+  pendingReimbCount?: number;
+  pendingReimbTotal?: number;
+  isReimbFilterActive?: boolean;
+  onToggleReimbFilter?: () => void;
 }
 
 function useReduceMotion(): boolean {
@@ -77,549 +66,14 @@ function useReduceMotion(): boolean {
   return reduceMotion;
 }
 
-function HeroPageSwitcherAndScroll({
-  page0,
-  page1,
-  variant,
-  reduceMotion = false,
-  requestedPage = null,
-  onActivePageChange,
-}: HeroPagerProps) {
-  const { colors, isDark } = useAppTheme();
-  const scrollRef = useRef<ScrollView | null>(null);
-  const [activePage, setActivePage] = useState<HeroPageIndex>(0);
-  const [pageWidth, setPageWidth] = useState(0);
-  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastRequestedSeqRef = useRef<number | null>(null);
-  const onActivePageChangeRef = useRef(onActivePageChange);
-
-  useEffect(() => {
-    onActivePageChangeRef.current = onActivePageChange;
-  }, [onActivePageChange]);
-
-  useEffect(() => {
-    onActivePageChangeRef.current?.(activePage);
-  }, [activePage]);
-
-  useEffect(() => {
-    return () => {
-      if (settleTimerRef.current) {
-        clearTimeout(settleTimerRef.current);
-        settleTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  const handleViewportLayout = (event: LayoutChangeEvent) => {
-    const nextWidth = Math.round(event.nativeEvent.layout.width);
-    if (nextWidth > 0 && nextWidth !== pageWidth) {
-      setPageWidth(nextWidth);
-      if (activePage === 1 && scrollRef.current) {
-        scrollRef.current.scrollTo({ x: nextWidth, animated: false });
-      }
-    }
-  };
-
-  const handleSelectPage = (target: HeroPageIndex) => {
-    if (Platform.OS !== 'web') {
-      Haptics.selectionAsync().catch(() => {});
-    }
-    console.log(`[NetWorthHeroCard/switchPage] Action - Variant:${variant}, Page:${target}`);
-    setActivePage(target);
-    if (pageWidth > 0 && scrollRef.current) {
-      scrollRef.current.scrollTo({
-        x: target * pageWidth,
-        animated: !reduceMotion,
-      });
-    }
-  };
-
-  useEffect(() => {
-    if (!requestedPage || requestedPage.seq === lastRequestedSeqRef.current) return;
-    lastRequestedSeqRef.current = requestedPage.seq;
-    setActivePage(requestedPage.page);
-    if (pageWidth > 0 && scrollRef.current) {
-      scrollRef.current.scrollTo({
-        x: requestedPage.page * pageWidth,
-        animated: !reduceMotion,
-      });
-    }
-  }, [requestedPage, pageWidth, reduceMotion]);
-
-  const syncPageFromOffset = (offsetX: number) => {
-    if (pageWidth <= 0) return;
-    const nextPage: HeroPageIndex = offsetX >= pageWidth / 2 ? 1 : 0;
-    setActivePage((prev) => (prev !== nextPage ? nextPage : prev));
-  };
-
-  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (pageWidth <= 0) return;
-    const offsetX = event.nativeEvent.contentOffset.x;
-    const snapped = Math.round(offsetX / pageWidth);
-    if ((snapped === 0 || snapped === 1) && Math.abs(offsetX - snapped * pageWidth) < 2) {
-      setActivePage((prev) => (prev !== snapped ? (snapped as HeroPageIndex) : prev));
-      return;
-    }
-    if (settleTimerRef.current) {
-      clearTimeout(settleTimerRef.current);
-    }
-    settleTimerRef.current = setTimeout(() => {
-      settleTimerRef.current = null;
-      syncPageFromOffset(offsetX);
-    }, 120);
-  };
-
-  const handleMomentumScrollEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (settleTimerRef.current) {
-      clearTimeout(settleTimerRef.current);
-      settleTimerRef.current = null;
-    }
-    syncPageFromOffset(event.nativeEvent.contentOffset.x);
-  };
-
-  const isCyber = variant === 'cyberpunk';
-  const isChii = variant === 'chiikawa';
-
-  const trackBg = isCyber
-    ? 'rgba(0, 240, 255, 0.08)'
-    : isChii
-      ? isDark
-        ? 'rgba(255, 210, 160, 0.14)'
-        : 'rgba(255, 253, 248, 0.34)'
-      : 'rgba(255, 255, 255, 0.09)';
-  const trackBorder = isCyber
-    ? 'rgba(0, 240, 255, 0.28)'
-    : isChii
-      ? isDark
-        ? 'rgba(255, 210, 160, 0.26)'
-        : 'rgba(255, 255, 255, 0.48)'
-      : 'rgba(255, 255, 255, 0.14)';
-  const activePillBg = isCyber
-    ? 'rgba(0, 240, 255, 0.24)'
-    : isChii
-      ? isDark
-        ? 'rgba(255, 248, 238, 0.90)'
-        : 'rgba(255, 253, 248, 0.92)'
-      : 'rgba(255, 255, 255, 0.18)';
-  const activeTextColor = isCyber
-    ? '#00F0FF'
-    : isChii
-      ? '#3E2718'
-      : colors.heroText;
-  const inactiveTextColor = isCyber
-    ? 'rgba(226, 232, 240, 0.72)'
-    : colors.heroSubText;
-
-  return (
-    <View style={styles.pagerWrapper}>
-      <View style={styles.switcherRow}>
-        <View
-          accessibilityRole="tablist"
-          style={[
-            styles.switcherTrack,
-            {
-              backgroundColor: trackBg,
-              borderColor: trackBorder,
-              borderRadius: isCyber ? 6 : 999,
-            },
-          ]}
-        >
-          <Pressable
-            onPress={() => handleSelectPage(0)}
-            hitSlop={{ top: 8, bottom: 8, left: 4, right: 2 }}
-            accessibilityRole="tab"
-            accessibilityLabel="淨資產"
-            accessibilityState={{ selected: activePage === 0 }}
-            style={[
-              styles.switcherPill,
-              { borderRadius: isCyber ? 4 : 999 },
-              activePage === 0 && { backgroundColor: activePillBg },
-            ]}
-          >
-            <Text
-              style={[
-                styles.switcherPillText,
-                isCyber && styles.monoFont,
-                { color: activePage === 0 ? activeTextColor : inactiveTextColor },
-              ]}
-            >
-              淨資產
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => handleSelectPage(1)}
-            hitSlop={{ top: 8, bottom: 8, left: 2, right: 4 }}
-            accessibilityRole="tab"
-            accessibilityLabel="今日可花費"
-            accessibilityState={{ selected: activePage === 1 }}
-            style={[
-              styles.switcherPill,
-              { borderRadius: isCyber ? 4 : 999 },
-              activePage === 1 && { backgroundColor: activePillBg },
-            ]}
-          >
-            <Text
-              style={[
-                styles.switcherPillText,
-                isCyber && styles.monoFont,
-                { color: activePage === 1 ? activeTextColor : inactiveTextColor },
-              ]}
-            >
-              今日可花費
-            </Text>
-          </Pressable>
-        </View>
-      </View>
-
-      <View onLayout={handleViewportLayout} style={styles.pagerViewport}>
-        {pageWidth > 0 ? (
-          <ScrollView
-            ref={scrollRef}
-            horizontal
-            pagingEnabled
-            showsHorizontalScrollIndicator={false}
-            bounces={false}
-            nestedScrollEnabled
-            scrollEventThrottle={16}
-            onScroll={handleScroll}
-            onMomentumScrollEnd={handleMomentumScrollEnd}
-            decelerationRate="fast"
-          >
-            <View style={{ width: pageWidth }}>{page0}</View>
-            <View style={{ width: pageWidth }}>{page1}</View>
-          </ScrollView>
-        ) : (
-          <View>{activePage === 0 ? page0 : page1}</View>
-        )}
-      </View>
-    </View>
-  );
-}
-
-interface SafeToSpendPageProps {
-  safeToSpend?: SafeToSpendView;
-  fallbackCurrency: string;
-  variant: 'fintech' | 'chiikawa' | 'cyberpunk';
-  onPressSetupBudget?: () => void;
-}
-
-function SafeToSpendPage({
-  safeToSpend,
-  fallbackCurrency,
-  variant,
-  onPressSetupBudget,
-}: SafeToSpendPageProps) {
-  const { colors, isDark } = useAppTheme();
-  const isCyber = variant === 'cyberpunk';
-  const isChii = variant === 'chiikawa';
-  const currency = safeToSpend?.currency ?? fallbackCurrency;
-
-  if (!safeToSpend || !safeToSpend.hasBudget) {
-    const ctaBg = isCyber
-      ? 'rgba(0, 240, 255, 0.16)'
-      : isChii
-        ? isDark
-          ? 'rgba(255, 248, 238, 0.90)'
-          : 'rgba(255, 253, 248, 0.92)'
-        : 'rgba(255, 255, 255, 0.18)';
-    const ctaBorder = isCyber
-      ? 'rgba(0, 240, 255, 0.48)'
-      : isChii
-        ? isDark
-          ? 'rgba(255, 248, 238, 0.35)'
-          : 'rgba(255, 255, 255, 0.72)'
-        : 'rgba(255, 255, 255, 0.32)';
-    const ctaTextColor = isCyber
-      ? '#00F0FF'
-      : isChii
-        ? '#3E2718'
-        : colors.heroText;
-
-    return (
-      <View style={styles.safePageContainer}>
-        <Text
-          style={[
-            styles.safeLabel,
-            isCyber && styles.cyberSafeLabel,
-            !isCyber && { color: colors.heroSubText },
-          ]}
-          numberOfLines={1}
-        >
-          今日可花費額度 ({currency})
-        </Text>
-        <Text
-          style={[
-            styles.safeEmptyTitle,
-            isCyber && styles.monoFont,
-            { color: colors.heroText },
-          ]}
-        >
-          尚未設定本月預算
-        </Text>
-        <Text
-          style={[
-            styles.safeEmptyHint,
-            { color: colors.heroSubText },
-          ]}
-        >
-          設定月度總額或分類上限，即可自動換算每日安心可花金額。
-        </Text>
-        {onPressSetupBudget ? (
-          <Pressable
-            onPress={() => {
-              if (Platform.OS !== 'web') {
-                Haptics.selectionAsync().catch(() => {});
-              }
-              console.log('[NetWorthHeroCard/setupBudget] Navigate - /(tabs)/budget');
-              onPressSetupBudget();
-            }}
-            hitSlop={4}
-            accessibilityRole="button"
-            accessibilityLabel="前往設定預算"
-            style={({ pressed }) => [
-              styles.safeCtaButton,
-              {
-                backgroundColor: ctaBg,
-                borderColor: ctaBorder,
-                borderRadius: isCyber ? 6 : 999,
-              },
-              pressed && styles.pressed,
-            ]}
-          >
-            <Text
-              style={[
-                styles.safeCtaText,
-                isCyber && styles.monoFont,
-                { color: ctaTextColor },
-              ]}
-            >
-              前往設定預算
-            </Text>
-            <ArrowRight size={14} color={ctaTextColor} />
-          </Pressable>
-        ) : null}
-      </View>
-    );
-  }
-
-  const isOver = safeToSpend.status === 'over' || safeToSpend.remainingBudget < 0;
-  const isWarning = !isOver && safeToSpend.status === 'warning';
-
-  const barFillColor = isOver
-    ? isCyber
-      ? '#FF2A85'
-      : isChii
-        ? isDark
-          ? '#FF8590'
-          : '#9F1239'
-        : '#F87171'
-    : isWarning
-      ? isCyber
-        ? '#FFB800'
-        : isChii
-          ? isDark
-            ? '#FFC35C'
-            : '#78350F'
-          : '#FBBF24'
-      : isCyber
-        ? '#00F59B'
-        : isChii
-          ? isDark
-            ? '#69CFA0'
-            : '#3E2718'
-          : '#34D399';
-
-  const trackBgColor = isCyber
-    ? 'rgba(0, 240, 255, 0.14)'
-    : isChii
-      ? isDark
-        ? 'rgba(255, 248, 238, 0.16)'
-        : 'rgba(62, 39, 24, 0.18)'
-      : 'rgba(255, 255, 255, 0.18)';
-
-  const badgeBg = isOver
-    ? isCyber
-      ? 'rgba(255, 42, 133, 0.22)'
-      : isChii
-        ? isDark
-          ? 'rgba(255, 133, 144, 0.22)'
-          : 'rgba(255, 241, 242, 0.88)'
-        : 'rgba(248, 113, 113, 0.24)'
-    : isWarning
-      ? isCyber
-        ? 'rgba(255, 184, 0, 0.20)'
-        : isChii
-          ? isDark
-            ? 'rgba(255, 195, 92, 0.20)'
-            : 'rgba(255, 251, 235, 0.88)'
-          : 'rgba(251, 191, 36, 0.22)'
-      : isCyber
-        ? 'rgba(0, 240, 255, 0.12)'
-        : isChii
-          ? isDark
-            ? 'rgba(255, 210, 160, 0.16)'
-            : 'rgba(255, 253, 248, 0.36)'
-          : 'rgba(255, 255, 255, 0.14)';
-
-  const badgeBorder = isOver
-    ? isCyber
-      ? 'rgba(255, 42, 133, 0.48)'
-      : 'rgba(255, 255, 255, 0.32)'
-    : isWarning
-      ? isCyber
-        ? 'rgba(255, 184, 0, 0.44)'
-        : 'rgba(255, 255, 255, 0.32)'
-      : isCyber
-        ? 'rgba(0, 240, 255, 0.36)'
-        : 'rgba(255, 255, 255, 0.28)';
-
-  const badgeTextColor = isOver
-    ? isCyber
-      ? '#FF85B8'
-      : isChii
-        ? isDark
-          ? '#FFC2C7'
-          : '#9F1239'
-        : '#FECACA'
-    : isWarning
-      ? isCyber
-        ? '#FCD34D'
-        : isChii
-          ? isDark
-            ? '#FFE299'
-            : '#78350F'
-          : '#FDE68A'
-      : isCyber
-        ? '#00F0FF'
-        : colors.heroText;
-
-  const remainingLabel =
-    safeToSpend.remainingBudget < 0
-      ? `本月已超支 ${formatMoney(Math.abs(safeToSpend.remainingBudget), currency)}`
-      : `本月剩餘預算 ${formatMoney(safeToSpend.remainingBudget, currency)}`;
-
-  const badgeLabel = isOver
-    ? `已超支 · 剩餘 ${safeToSpend.daysRemaining} 天`
-    : `剩餘 ${safeToSpend.daysRemaining} 天`;
-
-  return (
-    <View style={styles.safePageContainer}>
-      <View style={styles.topRow}>
-        <Text
-          style={[
-            styles.safeLabel,
-            isCyber && styles.cyberSafeLabel,
-            !isCyber && { color: colors.heroSubText },
-          ]}
-          numberOfLines={1}
-        >
-          今日可花費額度 ({currency})
-        </Text>
-
-        <View
-          style={[
-            styles.daysBadge,
-            {
-              backgroundColor: badgeBg,
-              borderColor: badgeBorder,
-              borderRadius: isCyber ? 6 : 999,
-            },
-          ]}
-        >
-          <Text
-            style={[
-              styles.daysBadgeText,
-              isCyber && styles.monoFont,
-              { color: badgeTextColor },
-            ]}
-          >
-            {badgeLabel}
-          </Text>
-        </View>
-      </View>
-
-      <View style={styles.safeValueRow}>
-        <AnimatedMoneyText
-          value={safeToSpend.dailyAllowance}
-          currency={currency}
-          durationMs={420}
-          useCurrencySymbol
-          style={[
-            styles.safeDailyValue,
-            isCyber && styles.cyberSafeDailyValue,
-            { color: colors.heroText },
-          ]}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-        />
-        <Text
-          style={[
-            styles.safePerDayUnit,
-            isCyber && styles.monoFont,
-            { color: colors.heroSubText },
-          ]}
-        >
-          / 天
-        </Text>
-      </View>
-
-      <View
-        accessibilityRole="progressbar"
-        accessibilityValue={{
-          min: 0,
-          max: 100,
-          now: Math.round(safeToSpend.usedPercent),
-        }}
-        style={[
-          styles.progressTrack,
-          {
-            backgroundColor: trackBgColor,
-            borderRadius: isCyber ? 3 : 999,
-          },
-        ]}
-      >
-        <View
-          style={[
-            styles.progressFill,
-            {
-              width: `${safeToSpend.usedPercent}%`,
-              backgroundColor: barFillColor,
-              borderRadius: isCyber ? 3 : 999,
-            },
-          ]}
-        />
-      </View>
-
-      <View style={styles.safeSummaryRow}>
-        <Text
-          style={[
-            styles.safeSummaryText,
-            isCyber && styles.monoFont,
-            { color: isOver ? badgeTextColor : colors.heroSubText },
-          ]}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-        >
-          {remainingLabel}
-        </Text>
-        <Text
-          style={[
-            styles.safePercentText,
-            isCyber && styles.monoFont,
-            { color: colors.heroSubText },
-          ]}
-        >
-          已用 {Math.round(safeToSpend.rawUsedPercent)}%
-        </Text>
-      </View>
-    </View>
-  );
-}
-
 export function NetWorthHeroCard({
   stats,
   safeToSpend,
   onPressSetupBudget,
+  pendingReimbCount,
+  pendingReimbTotal,
+  isReimbFilterActive,
+  onToggleReimbFilter,
 }: NetWorthHeroCardProps) {
   const { isChiikawa, isCyberpunk } = useAppTheme();
 
@@ -629,6 +83,10 @@ export function NetWorthHeroCard({
         stats={stats}
         safeToSpend={safeToSpend}
         onPressSetupBudget={onPressSetupBudget}
+        pendingReimbCount={pendingReimbCount}
+        pendingReimbTotal={pendingReimbTotal}
+        isReimbFilterActive={isReimbFilterActive}
+        onToggleReimbFilter={onToggleReimbFilter}
       />
     );
   }
@@ -639,6 +97,10 @@ export function NetWorthHeroCard({
         stats={stats}
         safeToSpend={safeToSpend}
         onPressSetupBudget={onPressSetupBudget}
+        pendingReimbCount={pendingReimbCount}
+        pendingReimbTotal={pendingReimbTotal}
+        isReimbFilterActive={isReimbFilterActive}
+        onToggleReimbFilter={onToggleReimbFilter}
       />
     );
   }
@@ -648,222 +110,178 @@ export function NetWorthHeroCard({
       stats={stats}
       safeToSpend={safeToSpend}
       onPressSetupBudget={onPressSetupBudget}
+      pendingReimbCount={pendingReimbCount}
+      pendingReimbTotal={pendingReimbTotal}
+      isReimbFilterActive={isReimbFilterActive}
+      onToggleReimbFilter={onToggleReimbFilter}
     />
   );
 }
 
-function useHeroSafeStripPager(
-  safeToSpend?: SafeToSpendView,
-  onPressSetupBudget?: () => void,
-) {
-  const [activePage, setActivePage] = useState<HeroPageIndex>(0);
-  const [requestedPage, setRequestedPage] = useState<{
-    page: HeroPageIndex;
-    seq: number;
-  } | null>(null);
-  const requestSeqRef = useRef(0);
+interface HeroReimbursementLipProps {
+  count?: number;
+  total?: number;
+  baseCurrency: CurrencyCode;
+  isActive?: boolean;
+  variant: 'fintech' | 'chiikawa' | 'cyberpunk';
+  onToggle?: () => void;
+}
 
-  const handlePressSafeStrip = () => {
+function HeroReimbursementLip({
+  count = 0,
+  total = 0,
+  baseCurrency,
+  isActive = false,
+  variant,
+  onToggle,
+}: HeroReimbursementLipProps) {
+  const { colors, isDark, radius } = useAppTheme();
+  if (!count || count <= 0) return null;
+
+  const isCyber = variant === 'cyberpunk';
+  const lipBg = isActive
+    ? colors.warningBg
+    : isCyber
+      ? isDark
+        ? 'rgba(4, 15, 32, 0.72)'
+        : colors.surface
+      : colors.card;
+
+  const handlePress = () => {
+    if (!onToggle) return;
     if (Platform.OS !== 'web') {
       Haptics.selectionAsync().catch(() => {});
     }
-    if (!safeToSpend?.hasBudget) {
-      console.log('[NetWorthHeroCard/safeStripSetup] Navigate - /(tabs)/budget');
-      onPressSetupBudget?.();
-      return;
-    }
-    if (activePage === 0) {
-      requestSeqRef.current += 1;
-      console.log(
-        `[NetWorthHeroCard/safeStrip] SwitchPage - Target:1, Daily:${safeToSpend.dailyAllowance}`,
-      );
-      setRequestedPage({ page: 1, seq: requestSeqRef.current });
-      return;
-    }
-    if (onPressSetupBudget) {
-      console.log('[NetWorthHeroCard/safeStrip] Navigate - /(tabs)/budget');
-      onPressSetupBudget();
-    }
+    console.log(
+      `[NetWorthHeroCard/reimbLip] Toggle - Count:${count}, Active:${!isActive}`,
+    );
+    onToggle();
   };
 
-  return { activePage, setActivePage, requestedPage, handlePressSafeStrip };
-}
+  const content = (
+    <View style={styles.fintechSafeStripRow}>
+      <View style={styles.reimbLipLeft}>
+        <View
+          style={[
+            styles.reimbLipIconBox,
+            {
+              backgroundColor: colors.warningBg,
+              borderRadius: isCyber ? 6 : 7,
+            },
+          ]}
+        >
+          <HandCoins size={14} color={colors.warning} strokeWidth={2} />
+        </View>
+        <Text
+          style={[
+            styles.reimbLipLabel,
+            isCyber && styles.cyberMonoText,
+            { color: isActive ? colors.warning : colors.textSecondary },
+          ]}
+          numberOfLines={1}
+        >
+          待收回代墊
+        </Text>
+        <Text
+          style={[
+            styles.reimbLipValue,
+            isCyber && styles.cyberMonoText,
+            { color: isCyber || isDark ? '#FCD34D' : colors.warning },
+          ]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+        >
+          {`${formatMoney(total, baseCurrency)} · ${count} 筆`}
+        </Text>
+      </View>
 
-interface HeroWalletSafeLipProps {
-  safeToSpend?: SafeToSpendView;
-  baseCurrency: CurrencyCode;
-  activePage: HeroPageIndex;
-  variant: 'fintech' | 'chiikawa' | 'cyberpunk';
-  onPress: () => void;
-  hasSetupAction: boolean;
-}
-
-function HeroWalletSafeLip({
-  safeToSpend,
-  baseCurrency,
-  activePage,
-  variant,
-  onPress,
-  hasSetupAction,
-}: HeroWalletSafeLipProps) {
-  const { colors, isDark, radius } = useAppTheme();
-  const isCyber = variant === 'cyberpunk';
-  const hasBudget = Boolean(safeToSpend?.hasBudget);
-  const isOver = Boolean(
-    safeToSpend && (safeToSpend.status === 'over' || safeToSpend.remainingBudget < 0),
-  );
-  const isWarning = Boolean(safeToSpend && !isOver && safeToSpend.status === 'warning');
-  const stripIconColor = isOver
-    ? colors.expense
-    : isWarning
-      ? colors.warning
-      : isCyber
-        ? '#00F0FF'
-        : colors.primary;
-  const stripCurrency = safeToSpend?.currency ?? baseCurrency;
-  const stripInteractive = hasBudget ? activePage === 0 || hasSetupAction : hasSetupAction;
-  const activeDotColor = isCyber ? '#00F0FF' : colors.primary;
-  const inactiveDotColor = isCyber
-    ? 'rgba(0, 240, 255, 0.28)'
-    : isDark
-      ? 'rgba(148,163,184,0.35)'
-      : '#CBD5E1';
-  const lipBg = isCyber
-    ? isDark
-      ? 'rgba(4, 15, 32, 0.72)'
-      : colors.surface
-    : colors.card;
-  const accentColor = isCyber ? '#00F0FF' : colors.primary;
-
-  const pageDotsNode = (
-    <View style={styles.walletDotsRow} accessibilityElementsHidden>
       <View
         style={[
-          styles.walletDot,
-          activePage === 0
-            ? [styles.walletDotActive, { backgroundColor: activeDotColor }]
-            : { backgroundColor: inactiveDotColor },
+          styles.reimbLipPill,
+          {
+            backgroundColor: colors.warningBg,
+            borderColor: isActive ? colors.warning : 'rgba(245, 158, 11, 0.35)',
+            borderRadius: isCyber ? 6 : 999,
+          },
         ]}
-      />
-      <View
-        style={[
-          styles.walletDot,
-          activePage === 1
-            ? [styles.walletDotActive, { backgroundColor: activeDotColor }]
-            : { backgroundColor: inactiveDotColor },
-        ]}
-      />
+      >
+        <Text
+          style={[
+            styles.reimbLipPillText,
+            isCyber && styles.cyberMonoText,
+            { color: isDark || isCyber ? '#FBBF24' : colors.warning },
+          ]}
+        >
+          {isActive ? '篩選中' : '篩選'}
+        </Text>
+      </View>
     </View>
   );
 
-  const safeStripContent =
-    hasBudget && safeToSpend ? (
-      <View style={styles.fintechSafeStripRow}>
-        <View style={styles.fintechSafeStripLeft}>
-          <ShieldCheck size={16} color={stripIconColor} strokeWidth={2} />
-          <Text
-            style={[
-              styles.fintechWalletLipText,
-              isCyber && styles.cyberMonoText,
-              {
-                color: isOver ? colors.expense : isCyber ? '#E0F2FE' : colors.text,
-              },
-            ]}
-            numberOfLines={1}
-            adjustsFontSizeToFit
-          >
-            {isOver
-              ? `本月已超支 ${formatMoney(Math.abs(safeToSpend.remainingBudget), stripCurrency)}`
-              : `今日可花 ${formatMoney(safeToSpend.dailyAllowance, stripCurrency)} · 剩 ${safeToSpend.daysRemaining} 天`}
-          </Text>
-        </View>
-        {pageDotsNode}
-      </View>
-    ) : (
-      <View style={styles.fintechSafeStripRow}>
-        <View style={styles.fintechSafeStripLeft}>
-          <Wallet
-            size={15}
-            color={isCyber ? 'rgba(186, 230, 253, 0.72)' : colors.textMuted}
-            strokeWidth={1.9}
-          />
-          <Text
-            style={[
-              styles.fintechWalletLipHint,
-              isCyber && styles.cyberMonoText,
-              {
-                color: isCyber ? 'rgba(186, 230, 253, 0.78)' : colors.textSecondary,
-              },
-            ]}
-            numberOfLines={1}
-          >
-            尚未設定本月預算 · 啟用今日可花
-          </Text>
-        </View>
-        {hasSetupAction ? (
-          <View style={styles.fintechSafeStripRight}>
-            <Text
-              style={[
-                styles.fintechWalletSetupText,
-                isCyber && styles.cyberMonoText,
-                { color: accentColor },
-              ]}
-            >
-              設定
-            </Text>
-            <ArrowRight size={13} color={accentColor} />
-          </View>
-        ) : (
-          pageDotsNode
-        )}
-      </View>
-    );
-
-  const lipBaseStyle = [
+  const lipStyle = [
     styles.fintechWalletLip,
     {
       backgroundColor: lipBg,
       borderBottomLeftRadius: radius.card,
       borderBottomRightRadius: radius.card,
-    },
-    isCyber && {
       borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: 'rgba(0, 240, 255, 0.24)',
+      borderTopColor: isCyber ? 'rgba(0, 240, 255, 0.24)' : colors.divider,
     },
   ];
 
-  if (stripInteractive) {
+  if (onToggle) {
     return (
       <Pressable
-        onPress={onPress}
+        onPress={handlePress}
         accessibilityRole="button"
-        accessibilityLabel={
-          hasBudget && safeToSpend
-            ? `今日可花 ${formatMoney(safeToSpend.dailyAllowance, stripCurrency)}，剩餘 ${safeToSpend.daysRemaining} 天`
-            : '尚未設定本月預算，前往設定'
-        }
-        style={({ pressed }) => [...lipBaseStyle, pressed && { opacity: 0.78 }]}
+        accessibilityState={{ selected: isActive }}
+        accessibilityLabel={`待收回代墊 ${formatMoney(total, baseCurrency)}，共 ${count} 筆`}
+        style={({ pressed }) => [...lipStyle, pressed && { opacity: 0.78 }]}
       >
-        {safeStripContent}
+        {content}
       </Pressable>
     );
   }
 
-  return <View style={lipBaseStyle}>{safeStripContent}</View>;
+  return <View style={lipStyle}>{content}</View>;
+}
+
+function getHeroSafeSummary(
+  safeToSpend: SafeToSpendView | undefined,
+  baseCurrency: CurrencyCode,
+) {
+  const hasBudget = Boolean(safeToSpend?.hasBudget);
+  const isOver = Boolean(
+    safeToSpend && (safeToSpend.status === 'over' || safeToSpend.remainingBudget < 0),
+  );
+  const isWarning = Boolean(safeToSpend && !isOver && safeToSpend.status === 'warning');
+  const currency = safeToSpend?.currency ?? baseCurrency;
+  const label = !hasBudget
+    ? '今日可花'
+    : isOver
+      ? '本月超支'
+      : `今日可花 · ${safeToSpend!.daysRemaining}天`;
+  const value = !hasBudget
+    ? '設定 →'
+    : isOver
+      ? formatMoney(Math.abs(safeToSpend!.remainingBudget), currency)
+      : formatMoney(safeToSpend!.dailyAllowance, currency);
+  return { hasBudget, isOver, isWarning, currency, label, value };
 }
 
 function FintechNetWorthHeroCard({
   stats,
   safeToSpend,
   onPressSetupBudget,
+  pendingReimbCount,
+  pendingReimbTotal,
+  isReimbFilterActive,
+  onToggleReimbFilter,
 }: NetWorthHeroCardProps) {
   const { colors, isDark, radius, borderWidth } = useAppTheme();
   const baseCurrency = useLedgerStore((s) => s.baseCurrency);
   const isSyncingFX = useLedgerStore((s) => s.isSyncingFX);
   const syncExchangeRates = useLedgerStore((s) => s.syncExchangeRates);
-  const reduceMotion = useReduceMotion();
-  const { activePage, setActivePage, requestedPage, handlePressSafeStrip } =
-    useHeroSafeStripPager(safeToSpend, onPressSetupBudget);
 
   const handleSyncFX = async () => {
     if (isSyncingFX) return;
@@ -880,6 +298,14 @@ function FintechNetWorthHeroCard({
 
   const incomeText = formatMoney(Math.abs(stats.realIncome), baseCurrency);
   const expenseText = formatMoney(Math.abs(stats.realExpense), baseCurrency);
+  const safeInfo = getHeroSafeSummary(safeToSpend, baseCurrency);
+  const fintechSafeColor = !safeInfo.hasBudget
+    ? '#34D399'
+    : safeInfo.isOver
+      ? '#F87171'
+      : safeInfo.isWarning
+        ? '#FBBF24'
+        : '#38BDF8';
 
   const page0 = (
     <View>
@@ -923,8 +349,8 @@ function FintechNetWorthHeroCard({
       </View>
 
       <View style={styles.fintechSummaryGrid}>
-        <View style={styles.fintechFlowCol}>
-          <Text style={styles.fintechFlowLabel}>本月收入</Text>
+        <View style={[styles.fintechFlowCol, styles.kpiColLeft]}>
+          <Text style={styles.fintechFlowLabel} numberOfLines={1}>本月收入</Text>
           <Text
             style={[styles.fintechFlowValue, styles.fintechIncomeValue]}
             numberOfLines={1}
@@ -933,8 +359,8 @@ function FintechNetWorthHeroCard({
             +{incomeText}
           </Text>
         </View>
-        <View style={styles.fintechFlowCol}>
-          <Text style={styles.fintechFlowLabel}>本月支出</Text>
+        <View style={[styles.fintechFlowCol, styles.kpiColMid]}>
+          <Text style={styles.fintechFlowLabel} numberOfLines={1}>本月支出</Text>
           <Text
             style={[styles.fintechFlowValue, styles.fintechExpenseValue]}
             numberOfLines={1}
@@ -943,17 +369,35 @@ function FintechNetWorthHeroCard({
             -{expenseText}
           </Text>
         </View>
+        <Pressable
+          onPress={onPressSetupBudget}
+          disabled={!onPressSetupBudget}
+          accessibilityRole={onPressSetupBudget ? 'button' : undefined}
+          accessibilityLabel={`${safeInfo.label} ${safeInfo.value}`}
+          style={({ pressed }) => [
+            styles.fintechFlowCol,
+            styles.kpiColRight,
+            pressed && onPressSetupBudget && styles.pressed,
+          ]}
+        >
+          <View style={styles.kpiLabelRow}>
+            <Text style={styles.fintechFlowLabel} numberOfLines={1}>
+              {safeInfo.label}
+            </Text>
+            {safeInfo.hasBudget && onPressSetupBudget ? (
+              <ChevronRight size={10} color="rgba(248, 250, 252, 0.56)" />
+            ) : null}
+          </View>
+          <Text
+            style={[styles.fintechFlowValue, { color: fintechSafeColor }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {safeInfo.value}
+          </Text>
+        </Pressable>
       </View>
     </View>
-  );
-
-  const page1 = (
-    <SafeToSpendPage
-      safeToSpend={safeToSpend}
-      fallbackCurrency={baseCurrency}
-      variant="fintech"
-      onPressSetupBudget={onPressSetupBudget}
-    />
   );
 
   return (
@@ -996,26 +440,17 @@ function FintechNetWorthHeroCard({
           </Svg>
         </View>
 
-        <View style={styles.fintechCardInner}>
-          <HeroPageSwitcherAndScroll
-            page0={page0}
-            page1={page1}
-            variant="fintech"
-            reduceMotion={reduceMotion}
-            requestedPage={requestedPage}
-            onActivePageChange={setActivePage}
-          />
-        </View>
+        <View style={styles.fintechCardInner}>{page0}</View>
       </View>
 
-      {/* Layered Bottom Lip (Apple Wallet Stack Depth) */}
-      <HeroWalletSafeLip
-        safeToSpend={safeToSpend}
+      {/* Sole Bottom Lip: Pending Reimbursement (hidden when count is 0) */}
+      <HeroReimbursementLip
+        count={pendingReimbCount}
+        total={pendingReimbTotal}
         baseCurrency={baseCurrency}
-        activePage={activePage}
+        isActive={isReimbFilterActive}
         variant="fintech"
-        onPress={handlePressSafeStrip}
-        hasSetupAction={Boolean(onPressSetupBudget)}
+        onToggle={onToggleReimbFilter}
       />
     </View>
   );
@@ -1025,15 +460,16 @@ function ChiikawaNetWorthHeroCard({
   stats,
   safeToSpend,
   onPressSetupBudget,
+  pendingReimbCount,
+  pendingReimbTotal,
+  isReimbFilterActive,
+  onToggleReimbFilter,
 }: NetWorthHeroCardProps) {
   const { colors, isDark, radius, borderWidth } = useAppTheme();
   const baseCurrency = useLedgerStore((s) => s.baseCurrency);
   const isSyncingFX = useLedgerStore((s) => s.isSyncingFX);
   const syncExchangeRates = useLedgerStore((s) => s.syncExchangeRates);
   const companion = useLedgerStore((s) => s.settings.chiikawaCompanion);
-  const reduceMotion = useReduceMotion();
-  const { activePage, setActivePage, requestedPage, handlePressSafeStrip } =
-    useHeroSafeStripPager(safeToSpend, onPressSetupBudget);
 
   const showMascot = isMascotVisible(companion?.character);
   const circleFill = isDark ? 'rgba(255, 210, 160, 0.08)' : 'rgba(255, 255, 255, 0.14)';
@@ -1053,6 +489,7 @@ function ChiikawaNetWorthHeroCard({
 
   const incomeText = formatMoney(Math.abs(stats.realIncome), baseCurrency);
   const expenseText = formatMoney(Math.abs(stats.realExpense), baseCurrency);
+  const safeInfo = getHeroSafeSummary(safeToSpend, baseCurrency);
 
   const renderLeft = (starsBadge?: React.ReactNode) => (
     <View style={styles.chiikawaLeftCol}>
@@ -1121,6 +558,34 @@ function ChiikawaNetWorthHeroCard({
         </Text>
         {starsBadge ?? null}
       </View>
+
+      <Pressable
+        onPress={onPressSetupBudget}
+        disabled={!onPressSetupBudget}
+        hitSlop={4}
+        accessibilityRole={onPressSetupBudget ? 'button' : undefined}
+        accessibilityLabel={`${safeInfo.label} ${safeInfo.value}`}
+        style={({ pressed }) => [
+          styles.chiikawaSafeRow,
+          pressed && onPressSetupBudget && styles.pressed,
+        ]}
+      >
+        <Text
+          style={[
+            styles.chiikawaSafeText,
+            { color: safeInfo.isOver ? '#FECACA' : colors.heroText },
+          ]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+        >
+          {safeInfo.hasBudget
+            ? `${safeInfo.label} ${safeInfo.value}`
+            : '設定本月預算 · 啟用今日可花'}
+        </Text>
+        {onPressSetupBudget ? (
+          <ChevronRight size={12} color={colors.heroSubText} />
+        ) : null}
+      </Pressable>
     </View>
   );
 
@@ -1131,15 +596,6 @@ function ChiikawaNetWorthHeroCard({
     />
   ) : (
     renderLeft()
-  );
-
-  const page1 = (
-    <SafeToSpendPage
-      safeToSpend={safeToSpend}
-      fallbackCurrency={baseCurrency}
-      variant="chiikawa"
-      onPressSetupBudget={onPressSetupBudget}
-    />
   );
 
   return (
@@ -1177,23 +633,16 @@ function ChiikawaNetWorthHeroCard({
           </Svg>
         </View>
 
-        <HeroPageSwitcherAndScroll
-          page0={page0}
-          page1={page1}
-          variant="chiikawa"
-          reduceMotion={reduceMotion}
-          requestedPage={requestedPage}
-          onActivePageChange={setActivePage}
-        />
+        {page0}
       </View>
 
-      <HeroWalletSafeLip
-        safeToSpend={safeToSpend}
+      <HeroReimbursementLip
+        count={pendingReimbCount}
+        total={pendingReimbTotal}
         baseCurrency={baseCurrency}
-        activePage={activePage}
+        isActive={isReimbFilterActive}
         variant="chiikawa"
-        onPress={handlePressSafeStrip}
-        hasSetupAction={Boolean(onPressSetupBudget)}
+        onToggle={onToggleReimbFilter}
       />
     </View>
   );
@@ -1203,6 +652,10 @@ function CyberpunkNetWorthHeroCard({
   stats,
   safeToSpend,
   onPressSetupBudget,
+  pendingReimbCount,
+  pendingReimbTotal,
+  isReimbFilterActive,
+  onToggleReimbFilter,
 }: NetWorthHeroCardProps) {
   const { colors, isDark, radius, borderWidth, showHudReticle } = useAppTheme();
   const baseCurrency = useLedgerStore((s) => s.baseCurrency);
@@ -1211,8 +664,6 @@ function CyberpunkNetWorthHeroCard({
 
   const isActive = useScreenActive();
   const reduceMotion = useReduceMotion();
-  const { activePage, setActivePage, requestedPage, handlePressSafeStrip } =
-    useHeroSafeStripPager(safeToSpend, onPressSetupBudget);
   const breatheAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -1269,6 +720,12 @@ function CyberpunkNetWorthHeroCard({
 
   const incomeText = formatMoney(Math.abs(stats.realIncome), baseCurrency);
   const expenseText = formatMoney(Math.abs(stats.realExpense), baseCurrency);
+  const safeInfo = getHeroSafeSummary(safeToSpend, baseCurrency);
+  const cyberSafeColor = safeInfo.isOver
+    ? '#FF5C8A'
+    : safeInfo.isWarning
+      ? '#FBBF24'
+      : '#00F0FF';
 
   const page0 = (
     <View>
@@ -1308,10 +765,10 @@ function CyberpunkNetWorthHeroCard({
         />
       </View>
 
-      {/* Income / Expense HUD Strip */}
+      {/* 3-Column Income / Expense / Safe-to-Spend HUD Strip */}
       <View style={styles.cyberSummaryGrid}>
         <View style={styles.cyberFlowCol}>
-          <Text style={styles.cyberFlowLabel}>收入</Text>
+          <Text style={styles.cyberFlowLabel} numberOfLines={1}>收入</Text>
           <Text
             style={[styles.cyberFlowValue, styles.cyberIncomeValue]}
             numberOfLines={1}
@@ -1322,7 +779,7 @@ function CyberpunkNetWorthHeroCard({
         </View>
         <View style={styles.cyberFlowDivider} />
         <View style={styles.cyberFlowCol}>
-          <Text style={styles.cyberFlowLabel}>支出</Text>
+          <Text style={styles.cyberFlowLabel} numberOfLines={1}>支出</Text>
           <Text
             style={[styles.cyberFlowValue, styles.cyberExpenseValue]}
             numberOfLines={1}
@@ -1331,17 +788,35 @@ function CyberpunkNetWorthHeroCard({
             -{expenseText}
           </Text>
         </View>
+        <View style={styles.cyberFlowDivider} />
+        <Pressable
+          onPress={onPressSetupBudget}
+          disabled={!onPressSetupBudget}
+          accessibilityRole={onPressSetupBudget ? 'button' : undefined}
+          accessibilityLabel={`${safeInfo.label} ${safeInfo.value}`}
+          style={({ pressed }) => [
+            styles.cyberFlowCol,
+            pressed && onPressSetupBudget && styles.pressed,
+          ]}
+        >
+          <View style={styles.kpiLabelRow}>
+            <Text style={styles.cyberFlowLabel} numberOfLines={1}>
+              {safeInfo.label}
+            </Text>
+            {safeInfo.hasBudget && onPressSetupBudget ? (
+              <ChevronRight size={10} color="rgba(186, 230, 253, 0.65)" />
+            ) : null}
+          </View>
+          <Text
+            style={[styles.cyberFlowValue, { color: cyberSafeColor }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {safeInfo.value}
+          </Text>
+        </Pressable>
       </View>
     </View>
-  );
-
-  const page1 = (
-    <SafeToSpendPage
-      safeToSpend={safeToSpend}
-      fallbackCurrency={baseCurrency}
-      variant="cyberpunk"
-      onPressSetupBudget={onPressSetupBudget}
-    />
   );
 
   return (
@@ -1443,23 +918,16 @@ function CyberpunkNetWorthHeroCard({
           </Svg>
         </Animated.View>
 
-        <HeroPageSwitcherAndScroll
-          page0={page0}
-          page1={page1}
-          variant="cyberpunk"
-          reduceMotion={reduceMotion}
-          requestedPage={requestedPage}
-          onActivePageChange={setActivePage}
-        />
+        {page0}
       </View>
 
-      <HeroWalletSafeLip
-        safeToSpend={safeToSpend}
+      <HeroReimbursementLip
+        count={pendingReimbCount}
+        total={pendingReimbTotal}
         baseCurrency={baseCurrency}
-        activePage={activePage}
+        isActive={isReimbFilterActive}
         variant="cyberpunk"
-        onPress={handlePressSafeStrip}
-        hasSetupAction={Boolean(onPressSetupBudget)}
+        onToggle={onToggleReimbFilter}
       />
     </View>
   );
@@ -1626,12 +1094,77 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: 'rgba(255, 255, 255, 0.14)',
     flexDirection: 'row',
-    gap: 16,
+    alignItems: 'stretch',
   },
   fintechFlowCol: {
     flex: 1,
-    gap: 2,
+    gap: 3,
     minWidth: 0,
+  },
+  kpiColLeft: {
+    paddingRight: 9,
+  },
+  kpiColMid: {
+    paddingHorizontal: 9,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderLeftColor: 'rgba(255, 255, 255, 0.12)',
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderRightColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  kpiColRight: {
+    paddingLeft: 9,
+  },
+  kpiLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  reimbLipLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+    minWidth: 0,
+  },
+  reimbLipIconBox: {
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  reimbLipLabel: {
+    fontSize: 12,
+    fontWeight: '500',
+    flexShrink: 0,
+  },
+  reimbLipValue: {
+    fontSize: 13,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+  },
+  reimbLipPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderWidth: 1,
+    flexShrink: 0,
+  },
+  reimbLipPillText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  chiikawaSafeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    marginTop: 2,
+  },
+  chiikawaSafeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
   },
   fintechWalletLip: {
     paddingHorizontal: 18,
@@ -1893,7 +1426,7 @@ const styles = StyleSheet.create({
     borderTopColor: 'rgba(0, 240, 255, 0.22)',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 9,
   },
   cyberFlowCol: {
     flex: 1,

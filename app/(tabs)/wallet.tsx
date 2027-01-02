@@ -414,89 +414,140 @@ export default function WalletScreen() {
           )}
         </View>
 
-        {/* Account Asset Pods Deck */}
+        {/* Account Asset Pods Deck (Unified Single Cards across all themes) */}
         <View style={styles.deckContainer}>
-          {isFintech ? (
-            <>
+          {assetAccounts.length > 0 ? (
+            <View
+              style={[
+                styles.unifiedAccountCard,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.cardBorder,
+                  borderRadius: radius.card,
+                  borderWidth: isChiikawa ? 1.5 : 1,
+                  shadowColor: colors.shadow,
+                  shadowOpacity: isFintech
+                    ? (isDark ? 0.16 : 0.05)
+                    : isDark
+                      ? 0.36
+                      : (isChiikawa ? 0.09 : 0.08),
+                  shadowRadius: isFintech ? 6 : (isChiikawa ? 14 : 10),
+                  elevation: isFintech ? 2 : 3,
+                },
+              ]}
+            >
+              {!isFintech ? <HudReticle variant="primary" /> : null}
               {assetAccounts.map((item, index) => (
                 <AccountDeckCard
                   key={item.account}
                   item={item}
                   index={index}
+                  isLast={index === assetAccounts.length - 1}
                   baseCurrency={baseCurrency}
                   customIcon={settings.accountIcons?.[item.account]}
                   onPressAccount={handlePressAccount}
                 />
               ))}
+            </View>
+          ) : null}
 
-              {negativeAccounts.length > 0 ? (
-                <>
+          {negativeAccounts.length > 0 ? (
+            <>
+              <View
+                style={[
+                  styles.liabilitySectionHeader,
+                  assetAccounts.length === 0 ? styles.liabilitySectionHeaderFirst : null,
+                  { borderBottomColor: colors.divider },
+                ]}
+              >
+                <View style={styles.liabilityTitleRow}>
                   <View
                     style={[
-                      styles.liabilitySectionHeader,
-                      assetAccounts.length === 0 ? styles.liabilitySectionHeaderFirst : null,
-                      { borderBottomColor: colors.divider },
+                      styles.liabilityDot,
+                      { backgroundColor: colors.expense },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.liabilitySectionTitle,
+                      {
+                        color: colors.textSecondary,
+                        fontFamily: isFintech ? undefined : MONO_FONT,
+                      },
                     ]}
                   >
-                    <View style={styles.liabilityTitleRow}>
-                      <View
-                        style={[
-                          styles.liabilityDot,
-                          { backgroundColor: colors.expense },
-                        ]}
-                      />
-                      <Text
-                        style={[styles.liabilitySectionTitle, { color: colors.textSecondary }]}
-                      >
-                        待付 / 負債
-                      </Text>
-                      <View
-                        style={[
-                          styles.liabilityCountPill,
-                          {
-                            backgroundColor: colors.expenseBg,
-                            borderColor: `${colors.expense}33`,
-                          },
-                        ]}
-                      >
-                        <Text style={[styles.liabilityCountText, { color: colors.expense }]}>
-                          {negativeAccounts.length}
-                        </Text>
-                      </View>
-                    </View>
+                    待付 / 負債
+                  </Text>
+                  <View
+                    style={[
+                      styles.liabilityCountPill,
+                      {
+                        backgroundColor: colors.expenseBg,
+                        borderColor: `${colors.expense}33`,
+                      },
+                    ]}
+                  >
                     <Text
-                      style={[styles.liabilityTotalText, { color: colors.expense }]}
-                      numberOfLines={1}
+                      style={[
+                        styles.liabilityCountText,
+                        {
+                          color: colors.expense,
+                          fontFamily: isFintech ? undefined : MONO_FONT,
+                        },
+                      ]}
                     >
-                      {formatMoney(totalLiability, baseCurrency, true)}
+                      {negativeAccounts.length}
                     </Text>
                   </View>
+                </View>
+                <Text
+                  style={[
+                    styles.liabilityTotalText,
+                    {
+                      color: colors.expense,
+                      fontFamily: isFintech ? undefined : MONO_FONT,
+                    },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {formatMoney(totalLiability, baseCurrency, true)}
+                </Text>
+              </View>
 
-                  {negativeAccounts.map((item, index) => (
-                    <AccountDeckCard
-                      key={item.account}
-                      item={item}
-                      index={index}
-                      baseCurrency={baseCurrency}
-                      customIcon={settings.accountIcons?.[item.account]}
-                      onPressAccount={handlePressAccount}
-                    />
-                  ))}
-                </>
-              ) : null}
+              <View
+                style={[
+                  styles.unifiedAccountCard,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.cardBorder,
+                    borderRadius: radius.card,
+                    borderWidth: isChiikawa ? 1.5 : 1,
+                    shadowColor: colors.shadow,
+                    shadowOpacity: isFintech
+                      ? (isDark ? 0.16 : 0.05)
+                      : isDark
+                        ? 0.36
+                        : (isChiikawa ? 0.09 : 0.08),
+                    shadowRadius: isFintech ? 6 : (isChiikawa ? 14 : 10),
+                    elevation: isFintech ? 2 : 3,
+                  },
+                ]}
+              >
+                {!isFintech ? <HudReticle color={colors.expense} /> : null}
+                {negativeAccounts.map((item, index) => (
+                  <AccountDeckCard
+                    key={item.account}
+                    item={item}
+                    index={index}
+                    isLast={index === negativeAccounts.length - 1}
+                    baseCurrency={baseCurrency}
+                    customIcon={settings.accountIcons?.[item.account]}
+                    onPressAccount={handlePressAccount}
+                  />
+                ))}
+              </View>
             </>
-          ) : (
-            accountStats.map((item, index) => (
-              <AccountDeckCard
-                key={item.account}
-                item={item}
-                index={index}
-                baseCurrency={baseCurrency}
-                customIcon={settings.accountIcons?.[item.account]}
-                onPressAccount={handlePressAccount}
-              />
-            ))
-          )}
+          ) : null}
         </View>
 
         <View style={styles.footerNoteRow}>
@@ -513,6 +564,7 @@ export default function WalletScreen() {
 interface AccountDeckCardProps {
   item: AccountStat;
   index: number;
+  isLast: boolean;
   baseCurrency: string;
   customIcon?: string;
   onPressAccount: (account: string) => void;
@@ -521,11 +573,12 @@ interface AccountDeckCardProps {
 function AccountDeckCard({
   item,
   index,
+  isLast,
   baseCurrency,
   customIcon,
   onPressAccount,
 }: AccountDeckCardProps) {
-  const { colors, isDark, isFintech, isChiikawa, radius } = useAppTheme();
+  const { colors, isFintech, isChiikawa } = useAppTheme();
   const meta = getAccountMeta(item.account);
 
   const displayBalance = normalizeDisplayBalance(item.balance, baseCurrency);
@@ -543,76 +596,48 @@ function AccountDeckCard({
   return (
     <SpringPressable
       onPress={() => onPressAccount(item.account)}
-      pressedScale={0.98}
+      pressedScale={0.992}
       haptic="selection"
       accessibilityRole="button"
       style={[
-        styles.walletCard,
-        {
-          backgroundColor: colors.card,
-          borderColor: colors.cardBorder,
-          borderRadius: radius.card,
-          borderWidth: isChiikawa ? 1.5 : 1,
-          shadowColor: colors.shadow,
-          shadowOpacity: isFintech
-            ? (isDark ? 0.16 : 0.05)
-            : isDark
-              ? 0.36
-              : (isChiikawa ? 0.09 : 0.08),
-          shadowRadius: isFintech ? 6 : (isChiikawa ? 14 : 10),
-          elevation: isFintech ? 2 : 3,
-          marginTop: index === 0 ? 0 : (isFintech ? 10 : 12),
+        styles.walletRow,
+        !isLast && {
+          borderBottomWidth: StyleSheet.hairlineWidth,
+          borderBottomColor: colors.divider,
         },
       ]}
       accessibilityLabel={`檢視 ${item.account} 交易明細，餘額 ${formatMoney(displayBalance, baseCurrency)}`}
     >
       {/* Clipped Background Accent */}
       <View
-        style={[
-          StyleSheet.absoluteFill,
-          styles.cardBgClip,
-          { borderRadius: radius.card },
-        ]}
+        style={[StyleSheet.absoluteFill, styles.rowBgClip]}
         pointerEvents="none"
       >
-        {isFintech ? (
-          <View
-            style={[
-              styles.cardLeftAccentBar,
-              { backgroundColor: leftAccentColor },
-            ]}
-          />
-        ) : (
-          <>
-            <Svg width="100%" height="100%" preserveAspectRatio="none">
-              <Defs>
-                <LinearGradient id={linearGradId} x1="0%" y1="0%" x2="100%" y2="100%">
-                  <Stop offset="0%" stopColor={meta.color} stopOpacity={0.14} />
-                  <Stop offset="65%" stopColor={meta.color} stopOpacity={0} />
-                </LinearGradient>
-                <RadialGradient id={radialGradId} cx="50%" cy="50%" r="50%">
-                  <Stop offset="0%" stopColor={meta.color} stopOpacity={0.16} />
-                  <Stop offset="100%" stopColor={meta.color} stopOpacity={0} />
-                </RadialGradient>
-              </Defs>
-              <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${linearGradId})`} />
-              <Circle cx="92%" cy="18%" r="92" fill={`url(#${radialGradId})`} />
-            </Svg>
-            <View style={[styles.cardAccentStrip, { backgroundColor: meta.color }]} />
-          </>
-        )}
+        <View
+          style={[
+            styles.cardLeftAccentBar,
+            { backgroundColor: leftAccentColor },
+          ]}
+        />
+        {!isFintech ? (
+          <Svg width="100%" height="100%" preserveAspectRatio="none">
+            <Defs>
+              <LinearGradient id={linearGradId} x1="0%" y1="0%" x2="100%" y2="100%">
+                <Stop offset="0%" stopColor={meta.color} stopOpacity={0.12} />
+                <Stop offset="65%" stopColor={meta.color} stopOpacity={0} />
+              </LinearGradient>
+              <RadialGradient id={radialGradId} cx="50%" cy="50%" r="50%">
+                <Stop offset="0%" stopColor={meta.color} stopOpacity={0.12} />
+                <Stop offset="100%" stopColor={meta.color} stopOpacity={0} />
+              </RadialGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${linearGradId})`} />
+            <Circle cx="92%" cy="18%" r="92" fill={`url(#${radialGradId})`} />
+          </Svg>
+        ) : null}
       </View>
 
-      {!isFintech ? (
-        <HudReticle color={isNegative ? colors.expense : colors.primary} />
-      ) : null}
-
-      <View
-        style={[
-          styles.cardBody,
-          isFintech ? styles.cardBodyFintech : null,
-        ]}
-      >
+      <View style={[styles.cardBody, styles.cardBodyFintech]}>
         <View style={styles.cardTopRow}>
           <View style={styles.cardIdentity}>
             <View
@@ -923,6 +948,19 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
     textAlign: 'right',
+  },
+  unifiedAccountCard: {
+    position: 'relative',
+    overflow: 'hidden',
+    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 10,
+    elevation: 3,
+  },
+  walletRow: {
+    position: 'relative',
+  },
+  rowBgClip: {
+    overflow: 'hidden',
   },
   walletCard: {
     position: 'relative',

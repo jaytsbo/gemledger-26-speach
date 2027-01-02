@@ -165,6 +165,7 @@ export const DEFAULT_SETTINGS: CustomSettings = {
   themePreset: 'fintech',
   chiikawaCompanion: { ...DEFAULT_CHIIKAWA_COMPANION },
   aiAutoCommit: { ...DEFAULT_AI_AUTO_COMMIT },
+  disableQuickManual: false,
 };
 
 export function getDefaultSeedTransactions(): Transaction[] {
@@ -566,6 +567,7 @@ function normalizeLoadedSettings(parsed: Partial<CustomSettings> | null | undefi
     themePreset,
     chiikawaCompanion,
     aiAutoCommit,
+    disableQuickManual: Boolean(parsed.disableQuickManual),
   };
   if (budgetConfig) {
     normalized.budgetConfig = budgetConfig;
@@ -1435,6 +1437,10 @@ export const Database = {
     const rawAutoCommit =
       'aiAutoCommit' in settings ? settings.aiAutoCommit : current.aiAutoCommit;
     const nextAiAutoCommit = sanitizeAiAutoCommit(rawAutoCommit);
+    const nextDisableQuickManual =
+      'disableQuickManual' in settings
+        ? Boolean(settings.disableQuickManual)
+        : Boolean(current.disableQuickManual);
     const rawProjects = 'projects' in settings ? settings.projects : current.projects;
     const nextProjects = sanitizeProjectLedgers(rawProjects);
     const rawRecurringRules =
@@ -1456,6 +1462,7 @@ export const Database = {
       themePreset: nextThemePreset,
       chiikawaCompanion: nextChiikawaCompanion,
       aiAutoCommit: nextAiAutoCommit,
+      disableQuickManual: nextDisableQuickManual,
     };
     if (nextBudgetConfig) {
       merged.budgetConfig = nextBudgetConfig;

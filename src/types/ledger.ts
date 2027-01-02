@@ -172,6 +172,7 @@ export interface CustomSettings {
   chiikawaCompanion?: ChiikawaCompanionState;
   budgetConfig?: BudgetConfig;
   aiAutoCommit?: AiAutoCommitConfig;
+  disableQuickManual?: boolean;
   projects?: ProjectLedger[];
   recurringRules?: RecurringRule[];
   pendingRecurringDrafts?: RecurringPendingDraft[];

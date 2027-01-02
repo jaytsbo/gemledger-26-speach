@@ -268,6 +268,7 @@ export default function SettingsScreen() {
   const companion = settings.chiikawaCompanion ?? DEFAULT_CHIIKAWA_COMPANION;
   const level = getIntimacyLevel(companion.intimacyExp);
   const autoCommitConfig = sanitizeAiAutoCommit(settings.aiAutoCommit);
+  const disableQuickManual = Boolean(settings.disableQuickManual);
   const baseCurrencySymbol = getCurrencySymbol(baseCurrency);
   const recurringRules = settings.recurringRules ?? [];
   const pendingRecurringDrafts = settings.pendingRecurringDrafts ?? [];
@@ -440,6 +441,20 @@ export default function SettingsScreen() {
       }
     },
     [projectBusy, projects, saveProjects, showFeedback],
+  );
+
+  const handleToggleDisableQuickManual = useCallback(
+    async (disabled: boolean) => {
+      console.log(`[Settings/handleToggleDisableQuickManual] Update - disabled=${disabled}`);
+      try {
+        await updateSettings({ disableQuickManual: disabled });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '儲存記帳模式設定失敗';
+        console.warn('[Settings/handleToggleDisableQuickManual] Error -', msg);
+        showFeedback({ type: 'error', message: msg });
+      }
+    },
+    [showFeedback, updateSettings],
   );
 
   const handleToggleAutoCommit = useCallback(
@@ -954,6 +969,32 @@ export default function SettingsScreen() {
                 valueBorderColor={aiStatusColor}
                 isLast
                 onPress={() => setActiveModal('ai')}
+              />
+            </View>
+          </HudCard>
+        </View>
+
+        {/* Group 2.2: 記帳模式（關閉極速記帳） */}
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.sectionHeader, { color: colors.primary }]}>
+            記帳模式
+          </Text>
+          <HudCard variant="primary" style={styles.appearanceCard}>
+            <View style={styles.autoCommitToggleRow}>
+              <View style={styles.autoCommitTextCol}>
+                <Text style={[styles.autoCommitTitle, { color: colors.text }]}>
+                  關閉極速記帳
+                </Text>
+                <Text style={[styles.autoCommitDesc, { color: colors.textSecondary }]}>
+                  開啟後點按「+」將直接進入 AI 智慧記帳並隱藏極速記帳分頁（編輯既有紀錄時仍可使用手動表單）。
+                </Text>
+              </View>
+              <Switch
+                value={disableQuickManual}
+                onValueChange={handleToggleDisableQuickManual}
+                accessibilityLabel="關閉極速記帳"
+                trackColor={{ false: colors.chipBg, true: colors.primary }}
+                thumbColor={disableQuickManual ? colors.onPrimary : colors.textMuted}
               />
             </View>
           </HudCard>

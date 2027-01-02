@@ -724,11 +724,15 @@ export default function HomeScreen() {
           </View>
         </View>
 
-        {/* Net Worth & Safe-to-Spend 2-Page Hero Card */}
+        {/* Net Worth Hero Card (3-col KPI + Sole Pending Reimbursement Lip) */}
         <NetWorthHeroCard
           stats={kpiStats}
           safeToSpend={safeToSpendView}
           onPressSetupBudget={handleOpenBudgetSetup}
+          pendingReimbCount={pendingReimbStats.count}
+          pendingReimbTotal={pendingReimbStats.totalBase}
+          isReimbFilterActive={Boolean(filters.reimbursementOnly)}
+          onToggleReimbFilter={handleToggleReimbFilter}
         />
 
         {refreshError ? (
@@ -808,10 +812,10 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
-        {/* Dynamic Contextual Status Chips (hidden when nothing pending) */}
+        {/* Dynamic Contextual Status Chips (recurring drafts only; reimbursement now lives in Hero lip) */}
         <OverviewStatusChips
-          pendingReimbCount={pendingReimbStats.count}
-          pendingReimbTotal={pendingReimbStats.totalBase}
+          pendingReimbCount={0}
+          pendingReimbTotal={0}
           pendingRecurringCount={pendingRecurringCount}
           baseCurrency={baseCurrency}
           isReimbFilterActive={Boolean(filters.reimbursementOnly)}

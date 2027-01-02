@@ -28,8 +28,6 @@ import {
   BarChart3,
   Calendar,
   Check,
-  ChevronLeft,
-  ChevronRight,
   FolderKanban,
   Hash,
   TrendingDown,
@@ -46,7 +44,6 @@ import { EmptyStateCard } from '../../src/components/ui/EmptyStateCard';
 import { HudReticle, MONO_FONT } from '../../src/components/ui/HudReticle';
 import { SettingsGearButton } from '../../src/components/ui/SettingsGearButton';
 import { SpringPressable } from '../../src/components/ui/SpringPressable';
-import { SpringSegmentedControl } from '../../src/components/ui/SpringSegmentedControl';
 import { useScreenActive } from '../../src/hooks/useScreenActive';
 import { useLedgerStore } from '../../src/store/useLedgerStore';
 import {
@@ -135,6 +132,25 @@ export default function AnalyticsScreen() {
   const [selectedTimeValue, setSelectedTimeValue] = useState<string>(() => getLocalDateOffset(0).slice(0, 7));
   const [timeModalOpen, setTimeModalOpen] = useState(false);
   const [pickerTimeTab, setPickerTimeTab] = useState<AnalyticsTimeMode>('month');
+  const [selectedProjectId, setSelectedProjectId] = useState<string>('ALL');
+
+  const allProjects = useMemo(() => settings.projects ?? [], [settings.projects]);
+  const activeProject = useMemo(
+    () =>
+      selectedProjectId === 'ALL'
+        ? undefined
+        : allProjects.find((p) => p.id === selectedProjectId),
+    [allProjects, selectedProjectId],
+  );
+
+  useEffect(() => {
+    if (
+      selectedProjectId !== 'ALL' &&
+      !allProjects.some((p) => p.id === selectedProjectId)
+    ) {
+      setSelectedProjectId('ALL');
+    }
+  }, [allProjects, selectedProjectId]);
 
   const [flow, setFlow] = useState<FlowType>('expense');
   const [dimension, setDimension] = useState<BreakdownDimension>('category');
@@ -173,11 +189,11 @@ export default function AnalyticsScreen() {
     timeMode === 'month' || timeMode === 'day' ? 'day' : 'month';
 
   const scopedTransactions = useMemo(() => {
+    let timeScoped: typeof transactions;
     if (timeMode === 'all') {
-      return transactions;
-    }
-    if (timeMode === 'year') {
-      return filterTransactions(transactions, {
+      timeScoped = transactions;
+    } else if (timeMode === 'year') {
+      timeScoped = filterTransactions(transactions, {
         year: selectedTimeValue,
         month: 'ALL',
         date: '',
@@ -186,10 +202,9 @@ export default function AnalyticsScreen() {
         currency: 'ALL',
         searchQuery: '',
       });
-    }
-    if (timeMode === 'month') {
+    } else if (timeMode === 'month') {
       const [y, m] = selectedTimeValue.split('-');
-      return filterTransactions(transactions, {
+      timeScoped = filterTransactions(transactions, {
         year: y || currentYear,
         month: m || currentMonth,
         date: '',
@@ -198,17 +213,22 @@ export default function AnalyticsScreen() {
         currency: 'ALL',
         searchQuery: '',
       });
+    } else {
+      timeScoped = filterTransactions(transactions, {
+        year: 'ALL',
+        month: 'ALL',
+        date: selectedTimeValue,
+        account: 'ALL',
+        category: 'ALL',
+        currency: 'ALL',
+        searchQuery: '',
+      });
     }
-    return filterTransactions(transactions, {
-      year: 'ALL',
-      month: 'ALL',
-      date: selectedTimeValue,
-      account: 'ALL',
-      category: 'ALL',
-      currency: 'ALL',
-      searchQuery: '',
-    });
-  }, [transactions, timeMode, selectedTimeValue, currentYear, currentMonth]);
+    if (selectedProjectId !== 'ALL') {
+      return timeScoped.filter((tx) => tx.projectId === selectedProjectId);
+    }
+    return timeScoped;
+  }, [transactions, timeMode, selectedTimeValue, currentYear, currentMonth, selectedProjectId]);
 
   const kpi = useMemo(
     () =>
@@ -443,30 +463,6 @@ export default function AnalyticsScreen() {
     settings.excludedFlowCategories,
   ]);
 
-  const flowOptions = useMemo(
-    () => [
-      {
-        value: 'expense' as FlowType,
-        label: isFintech ? '支出' : '支出 (−)',
-        activeColor: colors.expense,
-      },
-      {
-        value: 'income' as FlowType,
-        label: isFintech ? '收入' : '收入 (+)',
-        activeColor: colors.income,
-      },
-    ],
-    [isFintech, colors.expense, colors.income],
-  );
-
-  const dimensionOptions = useMemo(
-    () => [
-      { value: 'category' as BreakdownDimension, label: '按分類', activeColor: colors.primary },
-      { value: 'account' as BreakdownDimension, label: '按帳戶', activeColor: colors.primary },
-    ],
-    [colors.primary],
-  );
-
   const timePillLabel = useMemo(() => {
     if (timeMode === 'all') return '全部期間';
     if (timeMode === 'year') return `年 · ${selectedTimeValue}`;
@@ -584,17 +580,30 @@ export default function AnalyticsScreen() {
           dimension,
           key,
         });
+        const drilldownFilter =
+          selectedProjectId !== 'ALL'
+            ? { ...nextFilter, projectId: selectedProjectId }
+            : nextFilter;
         console.log(
-          `[AnalyticsScreen/drilldown] DoubleTap - Flow:${flow}, Dim:${dimension}, Key:${key}, Time:${timeMode}:${selectedTimeValue}`,
+          `[AnalyticsScreen/drilldown] DoubleTap - Flow:${flow}, Dim:${dimension}, Key:${key}, Project:${selectedProjectId}, Time:${timeMode}:${selectedTimeValue}`,
         );
-        setFilter(nextFilter);
+        setFilter(drilldownFilter);
         router.navigate('/(tabs)');
         return;
       }
       lastTapRef.current = { dimension, key, time: now };
       handleToggleSlice(isSelected ? null : key);
     },
-    [dimension, timeMode, selectedTimeValue, flow, setFilter, router, handleToggleSlice],
+    [
+      dimension,
+      timeMode,
+      selectedTimeValue,
+      selectedProjectId,
+      flow,
+      setFilter,
+      router,
+      handleToggleSlice,
+    ],
   );
 
   const handleJumpToSlide = (slideIndex: number) => {
@@ -622,21 +631,31 @@ export default function AnalyticsScreen() {
     }
   }, [resetToSeedData]);
 
+  const handleSelectProject = useCallback((nextProjectId: string) => {
+    if (Platform.OS !== 'web') {
+      Haptics.selectionAsync().catch(() => {});
+    }
+    console.log(`[AnalyticsScreen/selectProject] Update - Project:${nextProjectId}`);
+    lastTapRef.current = null;
+    setSelectedProjectId(nextProjectId);
+    setSelectedSlice(null);
+  }, []);
+
   const handleResetPeriodFilter = useCallback(() => {
     if (Platform.OS !== 'web') {
       Haptics.selectionAsync().catch(() => {});
     }
     console.log(
-      `[AnalyticsScreen/resetPeriod] Reset - From:${timeMode}/${selectedTimeValue} -> all`,
+      `[AnalyticsScreen/resetPeriod] Reset - From:${timeMode}/${selectedTimeValue}/proj=${selectedProjectId} -> all`,
     );
     lastTapRef.current = null;
     setTimeMode('all');
     setSelectedTimeValue('ALL');
+    setSelectedProjectId('ALL');
     setSelectedSlice(null);
-  }, [timeMode, selectedTimeValue]);
+  }, [timeMode, selectedTimeValue, selectedProjectId]);
 
   const textFontStyle = isFintech ? undefined : styles.monoFont;
-  const dualControlsSideBySide = isFintech ? containerWidth >= 320 : containerWidth >= 420;
   const fintechRowBg = isDark ? colors.inputBg : colors.surfaceElevated;
   const savingsRateColor =
     savingsRate !== null && savingsRate >= 0 ? colors.income : colors.expense;
@@ -714,6 +733,223 @@ export default function AnalyticsScreen() {
           </View>
         </View>
 
+        {/* Project Scope Pill Bar */}
+        {allProjects.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.projectScopeRow}
+          >
+            <SpringPressable
+              onPress={() => handleSelectProject('ALL')}
+              pressedScale={0.95}
+              haptic="selection"
+              accessibilityRole="button"
+              accessibilityState={{ selected: selectedProjectId === 'ALL' }}
+              accessibilityLabel="查看全部帳務分析"
+              style={[
+                styles.projectScopePill,
+                {
+                  backgroundColor:
+                    selectedProjectId === 'ALL' ? colors.primaryBg : colors.card,
+                  borderColor:
+                    selectedProjectId === 'ALL' ? colors.primary : colors.cardBorder,
+                  borderRadius: isCyberpunk ? HUD_RADIUS : 999,
+                  borderWidth: isChiikawa ? 1.5 : 1,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.projectScopeText,
+                  textFontStyle,
+                  {
+                    color:
+                      selectedProjectId === 'ALL'
+                        ? colors.primary
+                        : colors.textSecondary,
+                  },
+                ]}
+              >
+                全部帳務
+              </Text>
+            </SpringPressable>
+
+            {allProjects.map((proj) => {
+              const isActive = selectedProjectId === proj.id;
+              const projColor = proj.color || colors.primary;
+              return (
+                <SpringPressable
+                  key={proj.id}
+                  onPress={() => handleSelectProject(proj.id)}
+                  pressedScale={0.95}
+                  haptic="selection"
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isActive }}
+                  accessibilityLabel={`查看 ${proj.name} 專案分析`}
+                  style={[
+                    styles.projectScopePill,
+                    {
+                      backgroundColor: isActive ? `${projColor}1F` : colors.card,
+                      borderColor: isActive ? projColor : colors.cardBorder,
+                      borderRadius: isCyberpunk ? HUD_RADIUS : 999,
+                      borderWidth: isChiikawa ? 1.5 : 1,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.projectScopeDot,
+                      { backgroundColor: projColor },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.projectScopeText,
+                      textFontStyle,
+                      {
+                        color: isActive ? projColor : colors.textSecondary,
+                      },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {proj.archived ? `${proj.name} (已封存)` : proj.name}
+                  </Text>
+                </SpringPressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
+
+        {/* Active Project Budget Summary Banner */}
+        {activeProject ? (() => {
+          const projColor = activeProject.color || colors.primary;
+          const projSpent = Math.abs(kpi.realExpense);
+          const projLimit =
+            typeof activeProject.budgetLimit === 'number' && activeProject.budgetLimit > 0
+              ? activeProject.budgetLimit
+              : 0;
+          const projPct = projLimit > 0 ? Math.min(100, Math.round((projSpent / projLimit) * 100)) : 0;
+          const projOver = projLimit > 0 && projSpent > projLimit;
+          return (
+            <View
+              style={[
+                styles.projectBanner,
+                {
+                  backgroundColor: isDark ? `${projColor}1A` : `${projColor}12`,
+                  borderColor: projOver ? colors.expense : `${projColor}66`,
+                  borderRadius: isChiikawa ? radius.lg : radius.md,
+                  borderWidth: isChiikawa ? 1.5 : 1,
+                },
+              ]}
+            >
+              <View style={styles.projectBannerTop}>
+                <View style={styles.projectBannerTitleRow}>
+                  <View
+                    style={[
+                      styles.projectScopeDot,
+                      { backgroundColor: projOver ? colors.expense : projColor },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.projectBannerTitle,
+                      textFontStyle,
+                      { color: colors.text },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {`${activeProject.name} 專案分析`}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => handleSelectProject('ALL')}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="切換回全部帳務"
+                  style={[
+                    styles.projectBannerReset,
+                    {
+                      backgroundColor: isDark
+                        ? 'rgba(255,255,255,0.08)'
+                        : colors.surfaceElevated,
+                      borderRadius: isCyberpunk ? 4 : 999,
+                    },
+                  ]}
+                >
+                  <X size={11} color={colors.textSecondary} />
+                  <Text
+                    style={[
+                      styles.projectBannerResetText,
+                      textFontStyle,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    全部
+                  </Text>
+                </Pressable>
+              </View>
+
+              {projLimit > 0 ? (
+                <>
+                  <View
+                    style={[
+                      styles.projectBannerTrack,
+                      {
+                        backgroundColor: isDark
+                          ? 'rgba(255,255,255,0.10)'
+                          : colors.divider,
+                      },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.projectBannerFill,
+                        {
+                          width: `${projPct}%`,
+                          backgroundColor: projOver ? colors.expense : projColor,
+                        },
+                      ]}
+                    />
+                  </View>
+                  <View style={styles.projectBannerMetaRow}>
+                    <Text
+                      style={[
+                        styles.projectBannerMeta,
+                        textFontStyle,
+                        { color: projOver ? colors.expense : colors.textSecondary },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {`已花 ${formatMoney(projSpent, baseCurrency)} / 預算 ${formatMoney(projLimit, baseCurrency)} · ${scopedTransactions.length} 筆`}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.projectBannerPct,
+                        textFontStyle,
+                        { color: projOver ? colors.expense : projColor },
+                      ]}
+                    >
+                      {`${projPct}%`}
+                    </Text>
+                  </View>
+                </>
+              ) : (
+                <Text
+                  style={[
+                    styles.projectBannerMeta,
+                    textFontStyle,
+                    { color: colors.textSecondary },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {`已花 ${formatMoney(projSpent, baseCurrency)} · 收入 ${formatMoney(kpi.realIncome, baseCurrency)} · ${scopedTransactions.length} 筆`}
+                </Text>
+              )}
+            </View>
+          );
+        })() : null}
+
         {scopedTransactions.length === 0 ? (
           <View style={styles.emptyWrap}>
             <EmptyStateCard
@@ -721,12 +957,16 @@ export default function AnalyticsScreen() {
               title={
                 transactions.length === 0
                   ? '尚無任何收支紀錄'
-                  : `${timePillLabel} 尚無交易紀錄`
+                  : activeProject
+                    ? `${activeProject.name} 尚無交易紀錄`
+                    : `${timePillLabel} 尚無交易紀錄`
               }
               description={
                 transactions.length === 0
                   ? '記下第一筆收入或支出後，即可在此檢視淨現金流、分類結構圓餅圖與收支趨勢圖。'
-                  : '目前選擇的時間區間沒有符合條件的收支資料，你可以快速補記一筆，或重設期間篩選查看全部歷史分析。'
+                  : activeProject
+                    ? `在「${timePillLabel}」期間內，此專案還沒有符合條件的收支紀錄。你可以快速補記，或重設篩選查看全部資料。`
+                    : '目前選擇的時間區間沒有符合條件的收支資料，你可以快速補記一筆，或重設期間篩選查看全部歷史分析。'
               }
               primaryAction={{
                 label: '快速記一筆',
@@ -1030,8 +1270,8 @@ export default function AnalyticsScreen() {
           <View style={[styles.sectionHeader, isFintech && styles.sectionHeaderCompact]}>
             <Text style={[styles.cardTitle, textFontStyle, { color: colors.text }]}>
               {activeSlide === 0
-                ? BREAKDOWN_TITLES[flow][dimension]
-                : `收支趨勢 · ${timeMode === 'day' ? '當日' : trendGranularity === 'day' ? '按日' : '按月'}`}
+                ? `${activeProject ? `${activeProject.name} · ` : ''}${flow === 'expense' ? '支出結構排行' : '收入結構排行'}`
+                : `${activeProject ? `${activeProject.name} · ` : ''}收支趨勢 · ${timeMode === 'day' ? '當日' : trendGranularity === 'day' ? '按日' : '按月'}`}
             </Text>
             <View style={styles.sectionHeaderRight}>
               {activeSelectedKey ? (
@@ -1053,52 +1293,103 @@ export default function AnalyticsScreen() {
                   </Text>
                 </SpringPressable>
               ) : null}
-              <Pressable
-                onPress={() => handleJumpToSlide(activeSlide === 0 ? 1 : 0)}
-                hitSlop={8}
-                accessibilityLabel={activeSlide === 0 ? '前往收支趨勢' : '返回結構分析'}
+
+              <View
+                accessibilityRole="tablist"
+                accessibilityLabel="收支類型切換"
                 style={[
-                  styles.carouselJumpBtn,
+                  styles.flowSegTrack,
                   {
-                    backgroundColor: colors.surfaceElevated,
+                    backgroundColor: colors.surface,
                     borderColor: colors.cardBorder,
-                    borderRadius: isChiikawa ? 999 : isFintech ? radius.sm : HUD_RADIUS,
+                    borderRadius: isChiikawa ? 999 : isCyberpunk ? HUD_RADIUS : 10,
+                    borderWidth: isChiikawa ? 1.5 : 1,
                   },
                 ]}
               >
-                {activeSlide === 0 ? (
-                  <ChevronRight size={16} color={colors.primary} />
-                ) : (
-                  <ChevronLeft size={16} color={colors.primary} />
-                )}
-              </Pressable>
+                {(['expense', 'income'] as const).map((nextFlow) => {
+                  const active = flow === nextFlow;
+                  return (
+                    <SpringPressable
+                      key={nextFlow}
+                      onPress={() => handleChangeFlow(nextFlow)}
+                      pressedScale={0.95}
+                      haptic="selection"
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: active }}
+                      style={[
+                        styles.flowSegBtn,
+                        {
+                          borderRadius: isChiikawa ? 999 : isCyberpunk ? 6 : 8,
+                          backgroundColor: active ? colors.surfaceElevated : 'transparent',
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.flowSegText,
+                          textFontStyle,
+                          {
+                            color: active ? colors.text : colors.textMuted,
+                            fontWeight: active ? '700' : '600',
+                          },
+                        ]}
+                      >
+                        {nextFlow === 'expense' ? '支出' : '收入'}
+                      </Text>
+                    </SpringPressable>
+                  );
+                })}
+              </View>
             </View>
           </View>
 
-          {/* Fixed Dual Segmented Controls: Expense/Income × Category/Account */}
+          {/* Dimension Pills Row: 按分類 / 按帳戶 */}
           <View
-            style={[
-              styles.dualControlsWrap,
-              isFintech && styles.dualControlsWrapCompact,
-              dualControlsSideBySide && styles.dualControlsRow,
-            ]}
+            accessibilityRole="tablist"
+            accessibilityLabel="統計維度切換"
+            style={styles.dimTabsRow}
           >
-            <SpringSegmentedControl
-              options={flowOptions}
-              value={flow}
-              onChange={handleChangeFlow}
-              size="sm"
-              accessibilityLabel="收支類型切換"
-              style={dualControlsSideBySide ? styles.controlHalf : undefined}
-            />
-            <SpringSegmentedControl
-              options={dimensionOptions}
-              value={dimension}
-              onChange={handleChangeDimension}
-              size="sm"
-              accessibilityLabel="統計維度切換"
-              style={dualControlsSideBySide ? styles.controlHalf : undefined}
-            />
+            {([
+              { value: 'category', label: '按分類' },
+              { value: 'account', label: '按帳戶' },
+            ] as const).map((opt) => {
+              const active = dimension === opt.value;
+              return (
+                <SpringPressable
+                  key={opt.value}
+                  onPress={() => handleChangeDimension(opt.value)}
+                  pressedScale={0.97}
+                  haptic="selection"
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  style={[
+                    styles.dimTabBtn,
+                    {
+                      backgroundColor: active ? colors.primaryBg : colors.surface,
+                      borderColor: active
+                        ? (isFintech ? `${colors.primary}66` : colors.primary)
+                        : colors.cardBorder,
+                      borderRadius: isChiikawa ? 999 : isCyberpunk ? HUD_RADIUS : 10,
+                      borderWidth: isChiikawa ? 1.5 : 1,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.dimTabText,
+                      textFontStyle,
+                      {
+                        color: active ? colors.primary : colors.textMuted,
+                        fontWeight: active ? '700' : '600',
+                      },
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </SpringPressable>
+              );
+            })}
           </View>
 
           {/* Embedded Horizontal Chart Carousel (Slide 0: DonutChart, Slide 1: TrendBarChart) */}
@@ -1225,7 +1516,7 @@ export default function AnalyticsScreen() {
             ]}
           />
 
-          {/* Fixed Breakdown Ranking List */}
+          {/* Fixed Breakdown Ranking List (Unified Single Card) */}
           {breakdownStats.length === 0 ? (
             <View style={styles.emptyCategoryBox}>
               <Text style={[styles.emptyCategoryText, textFontStyle, { color: colors.textMuted }]}>
@@ -1233,10 +1524,22 @@ export default function AnalyticsScreen() {
               </Text>
             </View>
           ) : (
-            <View style={[styles.rankingList, isFintech && styles.rankingListCompact]}>
+            <View
+              style={[
+                styles.unifiedRankingCard,
+                isFintech && styles.rankingListCompact,
+                {
+                  backgroundColor: isFintech ? fintechRowBg : colors.surface,
+                  borderColor: colors.cardBorder,
+                  borderRadius: isChiikawa ? radius.lg : radius.md,
+                  borderWidth: isChiikawa ? 1.5 : 1,
+                },
+              ]}
+            >
               {breakdownStats.map((item, idx) => {
                 const isSelected = activeSelectedKey === item.key;
                 const isDimmed = Boolean(activeSelectedKey) && !isSelected;
+                const isLastRow = idx === breakdownStats.length - 1;
                 const badgeBg =
                   dimension === 'category'
                     ? getCategoryMeta(item.key, preset).bgColor
@@ -1249,22 +1552,24 @@ export default function AnalyticsScreen() {
                 return (
                   <SpringPressable
                     key={`${dimension}-${item.key}`}
-                    pressedScale={0.98}
+                    pressedScale={0.992}
                     haptic="selection"
                     onPress={() => handlePressRankingRow(item.key, isSelected)}
                     accessibilityHint="單擊切換圖表焦點，連按兩下跳轉至主畫面查看明細"
                     style={[
                       styles.rankingRow,
                       isFintech && styles.rankingRowCompact,
-                      {
-                        backgroundColor: isFintech
-                          ? (isSelected ? colors.surfaceElevated : fintechRowBg)
-                          : (isSelected ? colors.surfaceElevated : colors.surface),
-                        borderColor: isSelected ? item.color : colors.cardBorder,
-                        borderRadius: isChiikawa || isFintech ? radius.md : HUD_RADIUS,
-                        borderWidth: isChiikawa ? 1.5 : 1,
-                        opacity: isDimmed ? 0.48 : 1,
+                      !isLastRow && {
+                        borderBottomWidth: StyleSheet.hairlineWidth,
+                        borderBottomColor: colors.divider,
                       },
+                      isSelected && {
+                        backgroundColor: colors.surfaceElevated,
+                        borderLeftWidth: 3,
+                        borderLeftColor: item.color,
+                        paddingLeft: 9,
+                      },
+                      isDimmed && styles.rankingRowDimmed,
                     ]}
                   >
                     <View style={styles.rankingTop}>
@@ -2024,22 +2329,27 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
+  unifiedRankingCard: {
+    marginTop: 12,
+    overflow: 'hidden',
+  },
   rankingList: {
     marginTop: 12,
     gap: 8,
   },
   rankingListCompact: {
     marginTop: 10,
-    gap: 7,
   },
   rankingRow: {
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
-    padding: 11,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
   },
   rankingRowCompact: {
     paddingVertical: 10,
-    paddingHorizontal: 11,
+    paddingHorizontal: 12,
+  },
+  rankingRowDimmed: {
+    opacity: 0.52,
   },
   rankingTop: {
     flexDirection: 'row',
@@ -2203,5 +2513,121 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+  },
+  projectScopeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingBottom: 2,
+    paddingRight: 8,
+  },
+  projectScopePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 32,
+    paddingHorizontal: 12,
+  },
+  projectScopeDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    flexShrink: 0,
+  },
+  projectScopeText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  projectBanner: {
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    gap: 7,
+  },
+  projectBannerTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  projectBannerTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flex: 1,
+    minWidth: 0,
+  },
+  projectBannerTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    flexShrink: 1,
+  },
+  projectBannerReset: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    flexShrink: 0,
+  },
+  projectBannerResetText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  projectBannerTrack: {
+    height: 6,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  projectBannerFill: {
+    height: '100%',
+    borderRadius: 999,
+  },
+  projectBannerMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  projectBannerMeta: {
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+  },
+  projectBannerPct: {
+    fontSize: 11,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  flowSegTrack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 2,
+    gap: 2,
+  },
+  flowSegBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  flowSegText: {
+    fontSize: 11,
+  },
+  dimTabsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 8,
+    marginBottom: 4,
+  },
+  dimTabBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 7,
+  },
+  dimTabText: {
+    fontSize: 12,
   },
 });

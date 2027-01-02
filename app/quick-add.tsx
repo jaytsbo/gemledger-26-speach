@@ -54,6 +54,7 @@ export default function QuickAddModalScreen() {
   const initialized = useLedgerStore((s) => s.initialized);
   const initialize = useLedgerStore((s) => s.initialize);
   const setFilter = useLedgerStore((s) => s.setFilter);
+  const disableQuickManual = useLedgerStore((s) => Boolean(s.settings.disableQuickManual));
 
   const editingTransaction = useMemo(() => {
     if (!editId) return undefined;
@@ -72,9 +73,11 @@ export default function QuickAddModalScreen() {
     });
   }, [editId, transactions]);
 
-  const [activeMode, setActiveMode] = useState<ModalMode>(initialModeParam);
+  const effectiveInitialMode: ModalMode =
+    !editId && disableQuickManual ? 'ai' : initialModeParam;
+  const [activeMode, setActiveMode] = useState<ModalMode>(effectiveInitialMode);
   const [visitedModes, setVisitedModes] = useState<Set<ModalMode>>(
-    () => new Set<ModalMode>([initialModeParam]),
+    () => new Set<ModalMode>([effectiveInitialMode]),
   );
   const [manualDirty, setManualDirty] = useState(false);
   const [aiDirty, setAiDirty] = useState(false);
@@ -104,12 +107,12 @@ export default function QuickAddModalScreen() {
     if (deepLink.editId) {
       selectMode('manual');
       setAiDirty(false);
-    } else if (deepLink.initialMode === 'ai') {
+    } else if (disableQuickManual || deepLink.initialMode === 'ai') {
       selectMode('ai');
     } else if (params.mode !== undefined) {
       selectMode('manual');
     }
-  }, [deepLink.editId, deepLink.initialMode, params.mode, selectMode]);
+  }, [deepLink.editId, deepLink.initialMode, disableQuickManual, params.mode, selectMode]);
 
   const rawModeKey = Array.isArray(params.mode) ? params.mode[0] ?? '' : params.mode ?? '';
   const rawVoiceKey = Array.isArray(params.voice) ? params.voice[0] ?? '' : params.voice ?? '';
@@ -255,6 +258,28 @@ export default function QuickAddModalScreen() {
                     編輯紀錄
                   </Text>
                 </View>
+              ) : disableQuickManual ? (
+                <View
+                  style={[
+                    styles.headerTitleBadge,
+                    {
+                      backgroundColor: colors.primaryBg,
+                      borderColor: colors.primary,
+                      borderRadius: isChiikawa ? 999 : radius.sm,
+                      borderWidth,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.headerTitleText,
+                      (isChiikawa || isFintech) && styles.sansFont,
+                      { color: colors.primary },
+                    ]}
+                  >
+                    ✨ AI 智慧記帳
+                  </Text>
+                </View>
               ) : (
                 <SpringSegmentedControl
                   options={MODE_SEGMENT_OPTIONS}
@@ -295,7 +320,7 @@ export default function QuickAddModalScreen() {
         </View>
 
         {/* Lazy-mount inactive mode on open; keep visited modes mounted to preserve typed state */}
-        {editId || visitedModes.has('manual') ? (
+        {editId || (!disableQuickManual && visitedModes.has('manual')) ? (
           <View style={activeMode === 'manual' ? styles.flex1 : styles.hidden}>
             <ManualBookkeepView
               editId={editId}
