@@ -1,15 +1,18 @@
 import {
+  AiChatHistoryMap,
   AiChatMessage,
   AIParsedDraft,
   ApiActionResult,
   CurrencyCode,
   CustomSettings,
   ExchangeRates,
+  GENERAL_AI_CHAT_CHANNEL,
   ProjectLedger,
   RecurringFrequency,
   RecurringMode,
   RecurringPendingDraft,
   RecurringRule,
+  resolveAiChatChannelKey,
   SUPPORTED_CURRENCIES,
   ThemePreset,
   Transaction,
@@ -48,10 +51,12 @@ export const MOCK_STORAGE_KEYS = {
   CUSTOM_SETTINGS: 'MOCK_CUSTOM_SETTINGS',
   FX_CACHE: 'GEMLEDGER_EXCHANGE_RATES_CACHE',
   AI_CHAT_HISTORY: 'GEMLEDGER_AI_CHAT_HISTORY',
+  AI_CHAT_CHANNELS: 'GEMLEDGER_AI_CHAT_CHANNELS',
 } as const;
 
 export const MAX_AI_CHAT_MESSAGES = 60;
 const SQLITE_AI_CHAT_KEY = 'ai_chat_history';
+const SQLITE_AI_CHAT_CHANNELS_KEY = 'ai_chat_channels';
 
 export const DEFAULT_ACCOUNTS = [
   '現金',
@@ -763,6 +768,19 @@ export function sanitizeAiChatMessages(raw: unknown): AiChatMessage[] {
   return valid.length > MAX_AI_CHAT_MESSAGES ? valid.slice(-MAX_AI_CHAT_MESSAGES) : valid;
 }
 
+const UNSAFE_MAP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function sanitizeAiChatHistoryMap(raw: unknown): AiChatHistoryMap {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: AiChatHistoryMap = {};
+  for (const [rawKey, value] of Object.entries(raw as Record<string, unknown>)) {
+    const key = rawKey.trim();
+    if (!key || UNSAFE_MAP_KEYS.has(key)) continue;
+    result[key] = sanitizeAiChatMessages(value);
+  }
+  return result;
+}
+
 // =========================================================================
 // Web / Node LocalStorage Backend
 // =========================================================================
@@ -866,6 +884,37 @@ const LocalStorageBackend = {
     } else {
       storage.setItem(MOCK_STORAGE_KEYS.AI_CHAT_HISTORY, '[]');
     }
+  },
+
+  getAiChatChannels(): AiChatHistoryMap {
+    const storage = getWebStorage();
+    const raw = storage.getItem(MOCK_STORAGE_KEYS.AI_CHAT_CHANNELS);
+    let channels: AiChatHistoryMap = {};
+    if (raw) {
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        channels = sanitizeAiChatHistoryMap(parsed);
+      } catch (err) {
+        console.warn(
+          '[Database/LocalStorageBackend.getAiChatChannels] ParseFailed - Falling back to empty map:',
+          err instanceof Error ? err.message : 'unknown',
+        );
+      }
+    }
+    if (!Object.prototype.hasOwnProperty.call(channels, GENERAL_AI_CHAT_CHANNEL)) {
+      const legacy = LocalStorageBackend.getAiChatHistory();
+      if (legacy.length > 0) {
+        channels[GENERAL_AI_CHAT_CHANNEL] = legacy;
+      } else {
+        channels[GENERAL_AI_CHAT_CHANNEL] = [];
+      }
+    }
+    return channels;
+  },
+
+  saveAiChatChannelsMap(channels: AiChatHistoryMap): void {
+    const storage = getWebStorage();
+    storage.setItem(MOCK_STORAGE_KEYS.AI_CHAT_CHANNELS, JSON.stringify(channels));
   },
 };
 
@@ -2058,11 +2107,82 @@ export const Database = {
   },
 
   async saveAiChatHistory(messages: AiChatMessage[]): Promise<ApiActionResult> {
-    const sanitized = sanitizeAiChatMessages(messages);
+    const res = await Database.saveAiChatChannel(GENERAL_AI_CHAT_CHANNEL, messages);
+    return {
+      ...res,
+      message: '已儲存 AI 對話紀錄！',
+    };
+  },
+
+  async clearAiChatHistory(): Promise<ApiActionResult> {
+    const res = await Database.clearAiChatChannel(GENERAL_AI_CHAT_CHANNEL);
+    return {
+      ...res,
+      message: '已清除 AI 對話紀錄！',
+    };
+  },
+
+  async getAiChatChannels(): Promise<AiChatHistoryMap> {
     if (!isNativeMobileRuntime()) {
-      LocalStorageBackend.saveAiChatHistory(sanitized);
+      try {
+        const channels = LocalStorageBackend.getAiChatChannels();
+        console.log(
+          `[Database/getAiChatChannels] Done - Backend:Local, Channels:${Object.keys(channels).length}`,
+        );
+        return channels;
+      } catch (err) {
+        console.warn(
+          '[Database/getAiChatChannels] Failed - Backend:Local, returning empty general channel:',
+          err instanceof Error ? err.message : 'unknown',
+        );
+        return { [GENERAL_AI_CHAT_CHANNEL]: [] };
+      }
+    }
+
+    try {
+      const db = await getSqliteDb();
+      const row = await db.getFirstAsync<{ value: string }>(
+        'SELECT value FROM settings WHERE key = ?',
+        [SQLITE_AI_CHAT_CHANNELS_KEY],
+      );
+      let channels: AiChatHistoryMap = {};
+      if (row?.value) {
+        const parsed: unknown = JSON.parse(row.value);
+        channels = sanitizeAiChatHistoryMap(parsed);
+      }
+      if (!Object.prototype.hasOwnProperty.call(channels, GENERAL_AI_CHAT_CHANNEL)) {
+        const legacy = await Database.getAiChatHistory();
+        channels[GENERAL_AI_CHAT_CHANNEL] = legacy;
+      }
       console.log(
-        `[Database/saveAiChatHistory] Done - Backend:Local, Input:${Array.isArray(messages) ? messages.length : 0}, Saved:${sanitized.length}`,
+        `[Database/getAiChatChannels] Done - Backend:SQLite, Channels:${Object.keys(channels).length}`,
+      );
+      return channels;
+    } catch (err) {
+      console.warn(
+        '[Database/getAiChatChannels] Failed - Backend:SQLite, returning empty general channel:',
+        err instanceof Error ? err.message : 'unknown',
+      );
+      return { [GENERAL_AI_CHAT_CHANNEL]: [] };
+    }
+  },
+
+  async saveAiChatChannel(
+    channelId: string,
+    messages: AiChatMessage[],
+  ): Promise<ApiActionResult> {
+    const channelKey = resolveAiChatChannelKey(channelId);
+    const sanitized = sanitizeAiChatMessages(messages);
+
+    if (!isNativeMobileRuntime()) {
+      const existing = LocalStorageBackend.getAiChatChannels();
+      const next: AiChatHistoryMap = { ...existing, [channelKey]: sanitized };
+      LocalStorageBackend.saveAiChatChannelsMap(next);
+      if (channelKey === GENERAL_AI_CHAT_CHANNEL) {
+        LocalStorageBackend.saveAiChatHistory(sanitized);
+      }
+      console.log(
+        `[Database/saveAiChatChannel] Done - Backend:Local, Channel:${channelKey}, Saved:${sanitized.length}`,
       );
       return {
         success: true,
@@ -2071,13 +2191,23 @@ export const Database = {
       };
     }
 
+    const existing = await Database.getAiChatChannels();
+    const next: AiChatHistoryMap = { ...existing, [channelKey]: sanitized };
     const db = await getSqliteDb();
-    await db.runAsync(
-      'INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)',
-      [SQLITE_AI_CHAT_KEY, JSON.stringify(sanitized)],
-    );
+    await db.withTransactionAsync(async () => {
+      await db.runAsync(
+        'INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)',
+        [SQLITE_AI_CHAT_CHANNELS_KEY, JSON.stringify(next)],
+      );
+      if (channelKey === GENERAL_AI_CHAT_CHANNEL) {
+        await db.runAsync(
+          'INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)',
+          [SQLITE_AI_CHAT_KEY, JSON.stringify(sanitized)],
+        );
+      }
+    });
     console.log(
-      `[Database/saveAiChatHistory] Done - Backend:SQLite, Input:${Array.isArray(messages) ? messages.length : 0}, Saved:${sanitized.length}`,
+      `[Database/saveAiChatChannel] Done - Backend:SQLite, Channel:${channelKey}, Saved:${sanitized.length}`,
     );
     return {
       success: true,
@@ -2086,22 +2216,51 @@ export const Database = {
     };
   },
 
-  async clearAiChatHistory(): Promise<ApiActionResult> {
+  async clearAiChatChannel(channelId: string): Promise<ApiActionResult> {
+    const channelKey = resolveAiChatChannelKey(channelId);
+
     if (!isNativeMobileRuntime()) {
-      LocalStorageBackend.clearAiChatHistory();
-      console.log('[Database/clearAiChatHistory] Done - Backend:Local');
+      const existing = LocalStorageBackend.getAiChatChannels();
+      const next: AiChatHistoryMap = { ...existing };
+      if (channelKey === GENERAL_AI_CHAT_CHANNEL) {
+        next[GENERAL_AI_CHAT_CHANNEL] = [];
+        LocalStorageBackend.clearAiChatHistory();
+      } else {
+        delete next[channelKey];
+      }
+      LocalStorageBackend.saveAiChatChannelsMap(next);
+      console.log(
+        `[Database/clearAiChatChannel] Done - Backend:Local, Channel:${channelKey}`,
+      );
       return {
         success: true,
-        message: '已清除 AI 對話紀錄！',
+        message: '已清除該頻道對話紀錄！',
       };
     }
 
+    const existing = await Database.getAiChatChannels();
+    const next: AiChatHistoryMap = { ...existing };
+    if (channelKey === GENERAL_AI_CHAT_CHANNEL) {
+      next[GENERAL_AI_CHAT_CHANNEL] = [];
+    } else {
+      delete next[channelKey];
+    }
     const db = await getSqliteDb();
-    await db.runAsync('DELETE FROM settings WHERE key = ?', [SQLITE_AI_CHAT_KEY]);
-    console.log('[Database/clearAiChatHistory] Done - Backend:SQLite');
+    await db.withTransactionAsync(async () => {
+      await db.runAsync(
+        'INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)',
+        [SQLITE_AI_CHAT_CHANNELS_KEY, JSON.stringify(next)],
+      );
+      if (channelKey === GENERAL_AI_CHAT_CHANNEL) {
+        await db.runAsync('DELETE FROM settings WHERE key = ?', [SQLITE_AI_CHAT_KEY]);
+      }
+    });
+    console.log(
+      `[Database/clearAiChatChannel] Done - Backend:SQLite, Channel:${channelKey}`,
+    );
     return {
       success: true,
-      message: '已清除 AI 對話紀錄！',
+      message: '已清除該頻道對話紀錄！',
     };
   },
 

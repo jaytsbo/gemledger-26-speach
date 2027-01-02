@@ -3,7 +3,6 @@ import { StyleProp, StyleSheet, ViewStyle } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Settings } from 'lucide-react-native';
 import { SpringPressable } from '@/components/ui/SpringPressable';
-import { HUD_RADIUS } from '@/theme/colors';
 import { useAppTheme } from '@/theme/ThemeContext';
 
 export interface SettingsGearButtonProps {
@@ -12,7 +11,7 @@ export interface SettingsGearButtonProps {
 
 export function SettingsGearButton({ style }: SettingsGearButtonProps): JSX.Element {
   const router = useRouter();
-  const { colors } = useAppTheme();
+  const { colors, radius, borderWidth } = useAppTheme();
 
   const handlePress = useCallback(() => {
     console.log('[SettingsGearButton/press] Navigate - /settings');
@@ -22,6 +21,7 @@ export function SettingsGearButton({ style }: SettingsGearButtonProps): JSX.Elem
   return (
     <SpringPressable
       onPress={handlePress}
+      hitSlop={4}
       pressedScale={0.93}
       haptic="selection"
       accessibilityRole="button"
@@ -31,6 +31,8 @@ export function SettingsGearButton({ style }: SettingsGearButtonProps): JSX.Elem
         {
           backgroundColor: colors.surface,
           borderColor: colors.cardBorder,
+          borderRadius: radius.md,
+          borderWidth,
         },
         style,
       ]}
@@ -44,8 +46,6 @@ const styles = StyleSheet.create({
   button: {
     width: 36,
     height: 36,
-    borderRadius: HUD_RADIUS,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },

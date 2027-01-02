@@ -3,6 +3,7 @@ import { ApiService } from '../services/apiService';
 import { DEFAULT_SETTINGS } from '../services/database';
 import {
   AIBookkeeperResponse,
+  AiChatHistoryMap,
   AiChatMessage,
   ApiActionResult,
   BudgetAlertPayload,
@@ -13,8 +14,10 @@ import {
   CustomSettings,
   ExchangeRates,
   FilterState,
+  GENERAL_AI_CHAT_CHANNEL,
   ProjectLedger,
   RecurringRule,
+  resolveAiChatChannelKey,
   Transaction,
   TransactionInput,
 } from '../types/ledger';
@@ -92,6 +95,7 @@ export interface LedgerState {
   isSyncingFX: boolean;
   initialized: boolean;
   aiChatMessages: AiChatMessage[];
+  aiChatByChannel: AiChatHistoryMap;
   budgetToast: BudgetAlertPayload | null;
   lastBookkeepCelebration: { at: number; starsEarned: number; txCount: number } | null;
 
@@ -132,7 +136,12 @@ export interface LedgerState {
   setAiChatMessages: (
     next: AiChatMessage[] | ((prev: AiChatMessage[]) => AiChatMessage[]),
   ) => void;
+  setAiChatMessagesForChannel: (
+    channelId: string,
+    next: AiChatMessage[] | ((prev: AiChatMessage[]) => AiChatMessage[]),
+  ) => void;
   clearAiChat: () => Promise<void>;
+  clearAiChatChannel: (channelId: string) => Promise<void>;
   setBaseCurrency: (currency: CurrencyCode) => Promise<void>;
   setFilter: (patch: Partial<FilterState>) => void;
   resetFilters: () => void;
@@ -168,6 +177,7 @@ export interface LedgerState {
     userMessage: string,
     mediaBase64?: string | null,
     mimeType?: string | null,
+    options?: { projectId?: string | null },
   ) => Promise<AIBookkeeperResponse>;
   resetToSeedData: () => Promise<ApiActionResult>;
 }
@@ -177,8 +187,8 @@ const PET_EXP_THROTTLE_MS = 4000;
 
 let initPromise: Promise<void> | null = null;
 let settingsMutationQueue: Promise<unknown> = Promise.resolve();
-let aiChatSaveTimer: ReturnType<typeof setTimeout> | null = null;
-let aiChatPersistEpoch = 0;
+const aiChatSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const aiChatPersistEpochs = new Map<string, number>();
 let aiChatStorageQueue: Promise<unknown> = Promise.resolve();
 let fxApplyEpoch = 0;
 let fxSyncInFlightCount = 0;
@@ -315,6 +325,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
   isSyncingFX: false,
   initialized: false,
   aiChatMessages: [],
+  aiChatByChannel: { [GENERAL_AI_CHAT_CHANNEL]: [] },
   budgetToast: null,
   lastBookkeepCelebration: null,
 
@@ -323,17 +334,17 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     if (initPromise) return initPromise;
 
     initPromise = (async () => {
-      const chatEpochAtStart = aiChatPersistEpoch;
+      const channelEpochsAtStart = new Map(aiChatPersistEpochs);
       set({ isLoading: true });
       console.log(
-        '[LedgerStore/initialize] Start - Loading settings, transactions, cached FX, AI chat history',
+        '[LedgerStore/initialize] Start - Loading settings, transactions, cached FX, AI chat channels',
       );
       try {
         const [settingsRes, txRes, cachedFxRes, chatRes] = await Promise.allSettled([
           ApiService.getCustomSettings(),
           ApiService.getSheetData(false),
           ApiService.getCachedExchangeRates(),
-          ApiService.getAiChatHistory(),
+          ApiService.getAiChatChannels(),
         ]);
 
         const nextSettings =
@@ -355,33 +366,49 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
           );
         }
 
-        const chatLoaded = chatRes.status === 'fulfilled' && Array.isArray(chatRes.value);
+        const chatLoaded =
+          chatRes.status === 'fulfilled' &&
+          Boolean(chatRes.value) &&
+          typeof chatRes.value === 'object' &&
+          !Array.isArray(chatRes.value);
         if (chatRes.status === 'rejected') {
           console.warn(
-            '[LedgerStore/initialize] Warning - AI chat history load failed, continuing:',
+            '[LedgerStore/initialize] Warning - AI chat channels load failed, continuing:',
             chatRes.reason instanceof Error ? chatRes.reason.message : 'unknown',
           );
         }
 
         const nextBaseCurrency = (nextSettings.baseCurrency || 'TWD') as CurrencyCode;
 
-        set((state) => ({
-          settings: nextSettings,
-          transactions: nextTransactions,
-          filteredTransactions: filterLedgerTransactions(
-            nextTransactions,
-            state.filters,
-            nextSettings.excludedFlowCategories,
-          ),
-          exchangeRates: nextFx,
-          baseCurrency: nextBaseCurrency,
-          aiChatMessages:
-            chatLoaded && aiChatPersistEpoch === chatEpochAtStart
-              ? chatRes.value
-              : state.aiChatMessages,
-          isLoading: false,
-          initialized: txLoaded,
-        }));
+        set((state) => {
+          let mergedChannels = state.aiChatByChannel;
+          if (chatLoaded) {
+            mergedChannels = { ...state.aiChatByChannel };
+            for (const [chKey, msgs] of Object.entries(chatRes.value)) {
+              if ((aiChatPersistEpochs.get(chKey) ?? 0) === (channelEpochsAtStart.get(chKey) ?? 0)) {
+                mergedChannels[chKey] = msgs;
+              }
+            }
+            if (!Object.prototype.hasOwnProperty.call(mergedChannels, GENERAL_AI_CHAT_CHANNEL)) {
+              mergedChannels[GENERAL_AI_CHAT_CHANNEL] = [];
+            }
+          }
+          return {
+            settings: nextSettings,
+            transactions: nextTransactions,
+            filteredTransactions: filterLedgerTransactions(
+              nextTransactions,
+              state.filters,
+              nextSettings.excludedFlowCategories,
+            ),
+            exchangeRates: nextFx,
+            baseCurrency: nextBaseCurrency,
+            aiChatByChannel: mergedChannels,
+            aiChatMessages: mergedChannels[GENERAL_AI_CHAT_CHANNEL] ?? [],
+            isLoading: false,
+            initialized: txLoaded,
+          };
+        });
 
         if (!txLoaded) {
           console.warn(
@@ -389,7 +416,7 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
           );
         } else {
           console.log(
-            `[LedgerStore/initialize] Done - Tx:${nextTransactions.length}, Base:${nextBaseCurrency}, CachedFX:${Boolean(cachedFx)}, Chat:${chatLoaded ? chatRes.value.length : 0}`,
+            `[LedgerStore/initialize] Done - Tx:${nextTransactions.length}, Base:${nextBaseCurrency}, CachedFX:${Boolean(cachedFx)}, Channels:${chatLoaded ? Object.keys(chatRes.value).length : 0}`,
           );
           // Stale-While-Revalidate: refresh live FX in background without blocking cold start
           void (async () => {
@@ -471,58 +498,89 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
   },
 
   setAiChatMessages: (next) => {
-    aiChatPersistEpoch += 1;
-    const scheduledEpoch = aiChatPersistEpoch;
+    get().setAiChatMessagesForChannel(GENERAL_AI_CHAT_CHANNEL, next);
+  },
+
+  setAiChatMessagesForChannel: (channelId, next) => {
+    const channelKey = resolveAiChatChannelKey(channelId);
+    const scheduledEpoch = (aiChatPersistEpochs.get(channelKey) ?? 0) + 1;
+    aiChatPersistEpochs.set(channelKey, scheduledEpoch);
     let resolvedCount = 0;
 
     set((state) => {
-      const resolved = typeof next === 'function' ? next(state.aiChatMessages) : next;
+      const prevMsgs = state.aiChatByChannel[channelKey] ?? [];
+      const resolved = typeof next === 'function' ? next(prevMsgs) : next;
       const safeList = Array.isArray(resolved) ? resolved : [];
       resolvedCount = safeList.length;
-      return { aiChatMessages: safeList };
+      const nextMap: AiChatHistoryMap = {
+        ...state.aiChatByChannel,
+        [channelKey]: safeList,
+      };
+      return {
+        aiChatByChannel: nextMap,
+        ...(channelKey === GENERAL_AI_CHAT_CHANNEL ? { aiChatMessages: safeList } : {}),
+      };
     });
 
-    if (aiChatSaveTimer) {
-      clearTimeout(aiChatSaveTimer);
-      aiChatSaveTimer = null;
+    const existingTimer = aiChatSaveTimers.get(channelKey);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      aiChatSaveTimers.delete(channelKey);
     }
 
     console.log(
-      `[LedgerStore/setAiChatMessages] QueuePersist - Count:${resolvedCount}, DebounceMs:${AI_CHAT_SAVE_DEBOUNCE_MS}`,
+      `[LedgerStore/setAiChatMessagesForChannel] QueuePersist - Channel:${channelKey}, Count:${resolvedCount}, DebounceMs:${AI_CHAT_SAVE_DEBOUNCE_MS}`,
     );
 
-    aiChatSaveTimer = setTimeout(() => {
-      aiChatSaveTimer = null;
-      if (scheduledEpoch !== aiChatPersistEpoch) return;
-      const snapshot = get().aiChatMessages;
+    const timer = setTimeout(() => {
+      aiChatSaveTimers.delete(channelKey);
+      if ((aiChatPersistEpochs.get(channelKey) ?? 0) !== scheduledEpoch) return;
+      const snapshot = get().aiChatByChannel[channelKey] ?? [];
       void enqueueAiChatStorage(async () => {
-        if (scheduledEpoch !== aiChatPersistEpoch) return;
+        if ((aiChatPersistEpochs.get(channelKey) ?? 0) !== scheduledEpoch) return;
         try {
-          const res = await ApiService.saveAiChatHistory(snapshot);
+          const res = await ApiService.saveAiChatChannel(channelKey, snapshot);
           console.log(
-            `[LedgerStore/setAiChatMessages] Persisted - Saved:${res?.count ?? snapshot.length}`,
+            `[LedgerStore/setAiChatMessagesForChannel] Persisted - Channel:${channelKey}, Saved:${res?.count ?? snapshot.length}`,
           );
         } catch (err) {
           console.warn(
-            '[LedgerStore/setAiChatMessages] PersistFailed -',
+            `[LedgerStore/setAiChatMessagesForChannel] PersistFailed - Channel:${channelKey},`,
             err instanceof Error ? err.message : 'unknown',
           );
         }
       });
     }, AI_CHAT_SAVE_DEBOUNCE_MS);
+    aiChatSaveTimers.set(channelKey, timer);
   },
 
   clearAiChat: async () => {
-    aiChatPersistEpoch += 1;
-    if (aiChatSaveTimer) {
-      clearTimeout(aiChatSaveTimer);
-      aiChatSaveTimer = null;
+    await get().clearAiChatChannel(GENERAL_AI_CHAT_CHANNEL);
+  },
+
+  clearAiChatChannel: async (channelId) => {
+    const channelKey = resolveAiChatChannelKey(channelId);
+    const nextEpoch = (aiChatPersistEpochs.get(channelKey) ?? 0) + 1;
+    aiChatPersistEpochs.set(channelKey, nextEpoch);
+    const existingTimer = aiChatSaveTimers.get(channelKey);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      aiChatSaveTimers.delete(channelKey);
     }
-    set({ aiChatMessages: [] });
-    console.log('[LedgerStore/clearAiChat] Request - Cleared state and cancelled pending persist');
+    set((state) => {
+      const nextMap: AiChatHistoryMap = { ...state.aiChatByChannel };
+      nextMap[channelKey] = [];
+      return {
+        aiChatByChannel: nextMap,
+        ...(channelKey === GENERAL_AI_CHAT_CHANNEL ? { aiChatMessages: [] } : {}),
+      };
+    });
+    console.log(
+      `[LedgerStore/clearAiChatChannel] Request - Channel:${channelKey}, CancelledPendingPersist:true`,
+    );
     await enqueueAiChatStorage(async () => {
-      await ApiService.clearAiChatHistory();
-      console.log('[LedgerStore/clearAiChat] Done - Cleared persisted AI chat history');
+      await ApiService.clearAiChatChannel(channelKey);
+      console.log(`[LedgerStore/clearAiChatChannel] Done - Channel:${channelKey}`);
     });
   },
 
@@ -1365,11 +1423,13 @@ export const useLedgerStore = create<LedgerState>((set, get) => {
     userMessage: string,
     mediaBase64?: string | null,
     mimeType?: string | null,
+    options?: { projectId?: string | null },
   ) => {
+    const projectLabel = options?.projectId?.trim() || GENERAL_AI_CHAT_CHANNEL;
     console.log(
-      `[LedgerStore/callAI] Request - MsgLen:${(userMessage || '').length}, HasMedia:${Boolean(mediaBase64)}, Mime:${mimeType ?? 'none'}`,
+      `[LedgerStore/callAI] Request - Project:${projectLabel}, MsgLen:${(userMessage || '').length}, HasMedia:${Boolean(mediaBase64)}, Mime:${mimeType ?? 'none'}`,
     );
-    return ApiService.callGeminiBookkeeper(userMessage, mediaBase64, mimeType);
+    return ApiService.callGeminiBookkeeper(userMessage, mediaBase64, mimeType, options);
   },
 
   resetToSeedData: async () => {

@@ -1,16 +1,19 @@
 import {
   AIBookkeeperResponse,
+  AiChatHistoryMap,
   AiChatMessage,
   ApiActionResult,
   CustomSettings,
   ExchangeRates,
+  GENERAL_AI_CHAT_CHANNEL,
   GeminiConnectionTestResult,
+  resolveAiChatChannelKey,
   Transaction,
   TransactionInput,
 } from '../types/ledger';
 import { DEFAULT_EXCHANGE_RATES, sanitizeRatesMap } from '../utils/currency';
 import { getLocalDateStr, getLocalTimeStr } from '../utils/dateTime';
-import { Database, sanitizeAiChatMessages } from './database';
+import { Database, sanitizeAiChatHistoryMap, sanitizeAiChatMessages } from './database';
 import { fallbackParseTransaction } from './fallbackParser';
 import {
   callGeminiDirectWithKey,
@@ -592,12 +595,17 @@ class ApiServiceImpl {
     userMessage: string,
     mediaBase64?: string | null,
     mimeType?: string | null,
+    options?: { projectId?: string | null },
   ): Promise<AIBookkeeperResponse> {
     const isAudio = Boolean(mimeType?.startsWith('audio/'));
+    const forcedProjectId =
+      typeof options?.projectId === 'string' && options.projectId.trim()
+        ? options.projectId.trim()
+        : undefined;
     this._log(
       'callGeminiBookkeeper',
       'Request',
-      `Env:${isGasEnv ? 'GAS' : 'Local'}, MsgLen:${(userMessage || '').length}, HasMedia:${Boolean(mediaBase64)}, Mime:${mimeType ?? 'none'}`,
+      `Env:${isGasEnv ? 'GAS' : 'Local'}, Project:${forcedProjectId ?? GENERAL_AI_CHAT_CHANNEL}, MsgLen:${(userMessage || '').length}, HasMedia:${Boolean(mediaBase64)}, Mime:${mimeType ?? 'none'}`,
     );
 
     if (isGasEnv) {
@@ -607,12 +615,25 @@ class ApiServiceImpl {
         mediaBase64,
         mimeType,
       );
+      const enforcedDrafts = (res?.parsedTransactions ?? []).map((draft) => {
+        if (forcedProjectId) {
+          return { ...draft, projectId: forcedProjectId };
+        }
+        if ('projectId' in draft) {
+          const { projectId: _dropped, ...rest } = draft;
+          return rest;
+        }
+        return draft;
+      });
       this._log(
         'callGeminiBookkeeper',
         'Response',
-        `GAS Model:${res?.modelUsed ?? 'fallback'}, Drafts:${res?.parsedTransactions?.length ?? 0}`,
+        `GAS Model:${res?.modelUsed ?? 'fallback'}, Project:${forcedProjectId ?? GENERAL_AI_CHAT_CHANNEL}, Drafts:${enforcedDrafts.length}`,
       );
-      return res;
+      return {
+        ...res,
+        parsedTransactions: enforcedDrafts,
+      };
     }
 
     const settings = await this.getCustomSettings();
@@ -634,12 +655,17 @@ class ApiServiceImpl {
       }
       return fallbackParseTransaction(userMessage, settings, currentDateStr, currentTimeStr, {
         code: 'SIMULATE_503',
+        forcedProjectId,
       });
     }
 
     const userApiKey = await loadUserGeminiApiKey();
     if (userApiKey) {
-      this._log('callGeminiBookkeeper', 'DirectBYOK', 'Using user-provided Gemini API key');
+      this._log(
+        'callGeminiBookkeeper',
+        'DirectBYOK',
+        `Using user-provided Gemini API key, Project:${forcedProjectId ?? GENERAL_AI_CHAT_CHANNEL}`,
+      );
       return callGeminiDirectWithKey(
         userApiKey,
         userMessage,
@@ -649,10 +675,15 @@ class ApiServiceImpl {
         currentDateStr,
         currentTimeStr,
         MODELS_CASCADE,
+        { forcedProjectId },
       );
     }
 
-    this._log('callGeminiBookkeeper', 'Fallback', `Reason:User Gemini Key unconfigured, IsAudio:${isAudio}`);
+    this._log(
+      'callGeminiBookkeeper',
+      'Fallback',
+      `Reason:User Gemini Key unconfigured, IsAudio:${isAudio}, Project:${forcedProjectId ?? GENERAL_AI_CHAT_CHANNEL}`,
+    );
     await mockDelay(120);
     if (isAudio) {
       return {
@@ -666,6 +697,7 @@ class ApiServiceImpl {
     }
     return fallbackParseTransaction(userMessage, settings, currentDateStr, currentTimeStr, {
       code: 'KEY_MISSING',
+      forcedProjectId,
     });
   }
 
@@ -717,6 +749,116 @@ class ApiServiceImpl {
     await mockDelay();
     const res = await Database.clearAiChatHistory();
     this._log('clearAiChatHistory', 'Response', `Local Success:${res.success}`);
+    return res;
+  }
+
+  async getAiChatChannels(): Promise<AiChatHistoryMap> {
+    this._log('getAiChatChannels', 'Request', `Env:${isGasEnv ? 'GAS' : 'Local'}`);
+
+    if (isGasEnv) {
+      try {
+        const res = await callGas<AiChatHistoryMap>('getAiChatChannels');
+        const sanitized = sanitizeAiChatHistoryMap(res);
+        if (!Object.prototype.hasOwnProperty.call(sanitized, GENERAL_AI_CHAT_CHANNEL)) {
+          sanitized[GENERAL_AI_CHAT_CHANNEL] = [];
+        }
+        this._log(
+          'getAiChatChannels',
+          'Response',
+          `GAS Channels:${Object.keys(sanitized).length}`,
+        );
+        return sanitized;
+      } catch (err) {
+        console.warn(
+          '[ApiService/getAiChatChannels] GASFallback - Falling back to getAiChatHistory:',
+          err instanceof Error ? err.message : 'unknown',
+        );
+        const legacy = await this.getAiChatHistory();
+        return { [GENERAL_AI_CHAT_CHANNEL]: legacy };
+      }
+    }
+
+    await mockDelay();
+    const res = await Database.getAiChatChannels();
+    this._log(
+      'getAiChatChannels',
+      'Response',
+      `Local Channels:${Object.keys(res).length}`,
+    );
+    return res;
+  }
+
+  async saveAiChatChannel(
+    channelId: string,
+    messages: AiChatMessage[],
+  ): Promise<ApiActionResult> {
+    const channelKey = resolveAiChatChannelKey(channelId);
+    const sanitized = sanitizeAiChatMessages(messages);
+    this._log(
+      'saveAiChatChannel',
+      'Request',
+      `Env:${isGasEnv ? 'GAS' : 'Local'}, Channel:${channelKey}, Sanitized:${sanitized.length}`,
+    );
+
+    if (isGasEnv) {
+      try {
+        const res = await callGas<ApiActionResult>('saveAiChatChannel', channelKey, sanitized);
+        this._log(
+          'saveAiChatChannel',
+          'Response',
+          `GAS Channel:${channelKey}, Success:${res?.success}`,
+        );
+        return res;
+      } catch (err) {
+        if (channelKey === GENERAL_AI_CHAT_CHANNEL) {
+          return this.saveAiChatHistory(sanitized);
+        }
+        throw err;
+      }
+    }
+
+    await mockDelay();
+    const res = await Database.saveAiChatChannel(channelKey, sanitized);
+    this._log(
+      'saveAiChatChannel',
+      'Response',
+      `Local Channel:${channelKey}, Success:${res.success}, Count:${res.count ?? sanitized.length}`,
+    );
+    return res;
+  }
+
+  async clearAiChatChannel(channelId: string): Promise<ApiActionResult> {
+    const channelKey = resolveAiChatChannelKey(channelId);
+    this._log(
+      'clearAiChatChannel',
+      'Request',
+      `Env:${isGasEnv ? 'GAS' : 'Local'}, Channel:${channelKey}`,
+    );
+
+    if (isGasEnv) {
+      try {
+        const res = await callGas<ApiActionResult>('clearAiChatChannel', channelKey);
+        this._log(
+          'clearAiChatChannel',
+          'Response',
+          `GAS Channel:${channelKey}, Success:${res?.success}`,
+        );
+        return res;
+      } catch (err) {
+        if (channelKey === GENERAL_AI_CHAT_CHANNEL) {
+          return this.clearAiChatHistory();
+        }
+        throw err;
+      }
+    }
+
+    await mockDelay();
+    const res = await Database.clearAiChatChannel(channelKey);
+    this._log(
+      'clearAiChatChannel',
+      'Response',
+      `Local Channel:${channelKey}, Success:${res.success}`,
+    );
     return res;
   }
 

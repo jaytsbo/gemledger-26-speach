@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { ChevronDown, ChevronUp, Layers } from 'lucide-react-native';
-import { TransactionCard } from '@/components/TransactionCard';
+import { GroupedCardPosition, TransactionCard } from '@/components/TransactionCard';
 import { HudReticle, MONO_FONT } from '@/components/ui/HudReticle';
 import { useLedgerStore } from '@/store/useLedgerStore';
 import { getAccountMeta } from '@/theme/colors';
@@ -16,11 +16,18 @@ interface SplitGroupCardProps {
   group: SplitGroupDisplayItem;
   baseCurrency: CurrencyCode;
   exchangeRates: ExchangeRates;
+  groupedPosition?: GroupedCardPosition;
 }
 
-export function SplitGroupCard({ group, baseCurrency, exchangeRates }: SplitGroupCardProps) {
+export function SplitGroupCard({
+  group,
+  baseCurrency,
+  exchangeRates,
+  groupedPosition,
+}: SplitGroupCardProps) {
   const {
     colors,
+    isDark,
     isFintech,
     isCyberpunk,
     isChiikawa,
@@ -63,6 +70,27 @@ export function SplitGroupCard({ group, baseCurrency, exchangeRates }: SplitGrou
     });
   };
 
+  const cardBorderColor = isCyberpunk
+    ? isDark
+      ? 'rgba(139, 92, 246, 0.45)'
+      : 'rgba(109, 40, 217, 0.35)'
+    : colors.cardBorder;
+
+  const hudCorners: 'all' | 'top' | 'bottom' | null =
+    !showHudReticle
+      ? null
+      : !groupedPosition || groupedPosition === 'single'
+        ? expanded
+          ? 'top'
+          : 'all'
+        : groupedPosition === 'first'
+          ? 'top'
+          : groupedPosition === 'last'
+            ? expanded
+              ? null
+              : 'bottom'
+            : null;
+
   return (
     <View style={styles.wrapper}>
       <Pressable
@@ -74,23 +102,53 @@ export function SplitGroupCard({ group, baseCurrency, exchangeRates }: SplitGrou
           styles.card,
           {
             backgroundColor: colors.card,
-            borderColor: expanded ? colors.primary : isFintech ? colors.border : colors.cardBorder,
+            borderColor: expanded ? colors.primary : isFintech ? colors.border : cardBorderColor,
             borderRadius: isChiikawa ? radius.lg : radius.md,
             borderWidth,
           },
-          isFintech && {
-            borderTopWidth: 0,
-            borderLeftWidth: 0,
-            borderRightWidth: 0,
-            borderBottomWidth: StyleSheet.hairlineWidth,
-            borderBottomColor: colors.border,
-            borderRadius: expanded ? radius.sm : 0,
-          },
-          isChiikawa && styles.chiikawaShadow,
+          groupedPosition
+            ? {
+                borderColor: expanded ? colors.primary : cardBorderColor,
+                borderTopLeftRadius:
+                  groupedPosition === 'single' || groupedPosition === 'first' ? radius.card : 0,
+                borderTopRightRadius:
+                  groupedPosition === 'single' || groupedPosition === 'first' ? radius.card : 0,
+                borderBottomLeftRadius:
+                  !expanded && (groupedPosition === 'single' || groupedPosition === 'last')
+                    ? radius.card
+                    : 0,
+                borderBottomRightRadius:
+                  !expanded && (groupedPosition === 'single' || groupedPosition === 'last')
+                    ? radius.card
+                    : 0,
+                borderTopWidth:
+                  groupedPosition === 'middle' || groupedPosition === 'last' ? 0 : borderWidth,
+                borderBottomWidth:
+                  groupedPosition === 'first' || groupedPosition === 'middle'
+                    ? StyleSheet.hairlineWidth
+                    : borderWidth,
+                borderBottomColor:
+                  groupedPosition === 'first' || groupedPosition === 'middle'
+                    ? colors.divider
+                    : expanded
+                      ? colors.primary
+                      : cardBorderColor,
+              }
+            : isFintech && {
+                borderTopWidth: 0,
+                borderLeftWidth: 0,
+                borderRightWidth: 0,
+                borderBottomWidth: StyleSheet.hairlineWidth,
+                borderBottomColor: colors.border,
+                borderRadius: expanded ? radius.sm : 0,
+              },
+          isChiikawa && (!groupedPosition || groupedPosition === 'single') && styles.chiikawaShadow,
           pressed && { opacity: 0.88, transform: [{ scale: 0.992 }] },
         ]}
       >
-        {showHudReticle ? <HudReticle color={colors.primary} size={8} /> : null}
+        {hudCorners ? (
+          <HudReticle color={colors.primary} size={8} corners={hudCorners} />
+        ) : null}
 
         <View
           style={[

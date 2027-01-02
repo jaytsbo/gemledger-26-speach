@@ -103,7 +103,7 @@ const TIME_TABS: { key: AnalyticsTimeMode; label: string }[] = [
 export default function AnalyticsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { colors, isDark, isChiikawa, preset, radius } = useAppTheme();
+  const { colors, isDark, isFintech, isCyberpunk, isChiikawa, preset, radius } = useAppTheme();
   const { width: windowWidth } = useWindowDimensions();
   const containerWidth = Math.max(windowWidth - 32, 280);
   const chartSlideWidth = Math.max(containerWidth - 32, 248);
@@ -222,6 +222,18 @@ export default function AnalyticsScreen() {
     [scopedTransactions, baseCurrency, exchangeRates, settings.excludedFlowCategories],
   );
 
+  const savingsRate = useMemo(() => {
+    if (!Number.isFinite(kpi.realIncome) || kpi.realIncome <= 0) {
+      return null;
+    }
+    const rate = ((kpi.realIncome - kpi.realExpense) / kpi.realIncome) * 100;
+    const normalized = Number.isFinite(rate) ? rate : null;
+    console.log(
+      `[AnalyticsScreen/savingsRate] Compute - Income:${kpi.realIncome}, Expense:${kpi.realExpense}, Rate:${normalized !== null ? `${normalized.toFixed(1)}%` : 'N/A'}`,
+    );
+    return normalized;
+  }, [kpi.realIncome, kpi.realExpense]);
+
   const rawBreakdownStats = useMemo(
     () =>
       computeFlowBreakdown(
@@ -337,7 +349,7 @@ export default function AnalyticsScreen() {
   const rankingBarAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    if (!isScreenActive || isChiikawa) {
+    if (!isScreenActive || !isCyberpunk) {
       orbOpacityAnim.stopAnimation();
       orbOpacityAnim.setValue(0.35);
       return;
@@ -364,7 +376,7 @@ export default function AnalyticsScreen() {
     return () => {
       loop.stop();
     };
-  }, [isScreenActive, isChiikawa, orbOpacityAnim]);
+  }, [isScreenActive, isCyberpunk, orbOpacityAnim]);
 
   useEffect(() => {
     const useNative = Platform.OS !== 'web';
@@ -433,10 +445,18 @@ export default function AnalyticsScreen() {
 
   const flowOptions = useMemo(
     () => [
-      { value: 'expense' as FlowType, label: '支出 (−)', activeColor: colors.expense },
-      { value: 'income' as FlowType, label: '收入 (+)', activeColor: colors.income },
+      {
+        value: 'expense' as FlowType,
+        label: isFintech ? '支出' : '支出 (−)',
+        activeColor: colors.expense,
+      },
+      {
+        value: 'income' as FlowType,
+        label: isFintech ? '收入' : '收入 (+)',
+        activeColor: colors.income,
+      },
     ],
-    [colors.expense, colors.income],
+    [isFintech, colors.expense, colors.income],
   );
 
   const dimensionOptions = useMemo(
@@ -615,6 +635,14 @@ export default function AnalyticsScreen() {
     setSelectedSlice(null);
   }, [timeMode, selectedTimeValue]);
 
+  const textFontStyle = isFintech ? undefined : styles.monoFont;
+  const dualControlsSideBySide = isFintech ? containerWidth >= 320 : containerWidth >= 420;
+  const fintechRowBg = isDark ? colors.inputBg : colors.surfaceElevated;
+  const savingsRateColor =
+    savingsRate !== null && savingsRate >= 0 ? colors.income : colors.expense;
+  const savingsRateBg =
+    savingsRate !== null && savingsRate >= 0 ? colors.incomeBg : colors.expenseBg;
+
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
       <CyberNeuralBackground />
@@ -622,6 +650,7 @@ export default function AnalyticsScreen() {
         style={styles.transparentBg}
         contentContainerStyle={[
           styles.scrollContent,
+          isFintech && styles.scrollContentCompact,
           {
             paddingTop: Math.max(insets.top + 12, 20),
             paddingBottom: Math.max(insets.bottom + 104, 120),
@@ -639,13 +668,13 @@ export default function AnalyticsScreen() {
                   backgroundColor: colors.primary,
                   shadowColor: colors.primary,
                   shadowOffset: { width: 0, height: 0 },
-                  shadowOpacity: isChiikawa ? 0 : (isDark ? 0.65 : 0.3),
+                  shadowOpacity: isCyberpunk ? (isDark ? 0.65 : 0.3) : 0,
                   shadowRadius: 8,
                   borderRadius: isChiikawa ? 3 : 2,
                 },
               ]}
             />
-            <Text style={[styles.pageTitle, { color: colors.text }]}>
+            <Text style={[styles.pageTitle, textFontStyle, { color: colors.text }]}>
               統計分析
             </Text>
           </View>
@@ -660,7 +689,7 @@ export default function AnalyticsScreen() {
                     timeMode !== 'all' ? colors.primaryBg : colors.surfaceElevated,
                   borderColor:
                     timeMode !== 'all' ? colors.primary : colors.cardBorder,
-                  borderRadius: isChiikawa ? 999 : HUD_RADIUS,
+                  borderRadius: isChiikawa ? 999 : isFintech ? radius.md : HUD_RADIUS,
                   borderWidth: isChiikawa ? 1.5 : 1,
                 },
               ]}
@@ -672,6 +701,7 @@ export default function AnalyticsScreen() {
               <Text
                 style={[
                   styles.timeFilterPillText,
+                  textFontStyle,
                   {
                     color: timeMode !== 'all' ? colors.primary : colors.textSecondary,
                   },
@@ -729,28 +759,33 @@ export default function AnalyticsScreen() {
           </View>
         ) : (
           <>
-        {/* Net Cashflow + Income/Expense Summary Card (Upper Electric Cyan Core) */}
+        {/* Net Cashflow + Income/Expense Summary Card */}
         <View
           style={[
             styles.card,
+            isFintech && styles.cardCompact,
             {
               backgroundColor: colors.card,
               borderRadius: radius.card,
               borderWidth: isChiikawa ? 1.5 : 1,
-              borderColor: isChiikawa
+              borderColor: isFintech
                 ? colors.cardBorder
-                : (isDark ? 'rgba(0, 240, 255, 0.48)' : colors.primary),
-              shadowColor: isChiikawa ? colors.shadow : colors.primary,
-              shadowOffset: { width: 0, height: isChiikawa ? 6 : 0 },
-              shadowOpacity: isChiikawa
-                ? (isDark ? 0.28 : 0.09)
-                : (isDark ? 0.28 : 0.1),
-              shadowRadius: isChiikawa ? 14 : 16,
-              elevation: isChiikawa ? 3 : 5,
+                : isChiikawa
+                  ? colors.cardBorder
+                  : (isDark ? 'rgba(0, 240, 255, 0.48)' : colors.primary),
+              shadowColor: isFintech || isChiikawa ? colors.shadow : colors.primary,
+              shadowOffset: { width: 0, height: isFintech ? 2 : isChiikawa ? 6 : 0 },
+              shadowOpacity: isFintech
+                ? (isDark ? 0.24 : 0.06)
+                : isChiikawa
+                  ? (isDark ? 0.28 : 0.09)
+                  : (isDark ? 0.28 : 0.1),
+              shadowRadius: isFintech ? 8 : isChiikawa ? 14 : 16,
+              elevation: isFintech ? 2 : isChiikawa ? 3 : 5,
             },
           ]}
         >
-          {/* Clipped Wash + Subtle Orb */}
+          {/* Clipped Subtle Gradient Wash (plus Cyber Orb & Accent Strip on Cyberpunk only) */}
           <View
             style={[
               StyleSheet.absoluteFill,
@@ -761,15 +796,29 @@ export default function AnalyticsScreen() {
           >
             <Svg width="100%" height="100%" preserveAspectRatio="none">
               <Defs>
-                <LinearGradient id="analyticsCyanVioletWash" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <Stop offset="0%" stopColor={colors.primary} stopOpacity={isChiikawa ? 0.07 : (isDark ? 0.14 : 0.08)} />
-                  <Stop offset="58%" stopColor={colors.accent} stopOpacity={isChiikawa ? 0.04 : (isDark ? 0.08 : 0.04)} />
-                  <Stop offset="100%" stopColor={colors.accent} stopOpacity={0} />
-                </LinearGradient>
+                {isFintech ? (
+                  <LinearGradient id="analyticsFintechHeroWash" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <Stop offset="0%" stopColor={colors.heroGradientStart} stopOpacity={isDark ? 0.58 : 0.04} />
+                    <Stop offset="55%" stopColor={colors.heroGradientMid} stopOpacity={isDark ? 0.34 : 0.02} />
+                    <Stop offset="100%" stopColor={colors.heroGradientEnd} stopOpacity={isDark ? 0.52 : 0.07} />
+                  </LinearGradient>
+                ) : (
+                  <LinearGradient id="analyticsCyanVioletWash" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <Stop offset="0%" stopColor={colors.primary} stopOpacity={isChiikawa ? 0.07 : (isDark ? 0.14 : 0.08)} />
+                    <Stop offset="58%" stopColor={colors.accent} stopOpacity={isChiikawa ? 0.04 : (isDark ? 0.08 : 0.04)} />
+                    <Stop offset="100%" stopColor={colors.accent} stopOpacity={0} />
+                  </LinearGradient>
+                )}
               </Defs>
-              <Rect x="0" y="0" width="100%" height="100%" fill="url(#analyticsCyanVioletWash)" />
+              <Rect
+                x="0"
+                y="0"
+                width="100%"
+                height="100%"
+                fill={isFintech ? 'url(#analyticsFintechHeroWash)' : 'url(#analyticsCyanVioletWash)'}
+              />
             </Svg>
-            {!isChiikawa ? (
+            {isCyberpunk ? (
               <Animated.View
                 pointerEvents="none"
                 style={[StyleSheet.absoluteFill, { opacity: orbOpacityAnim }]}
@@ -785,14 +834,46 @@ export default function AnalyticsScreen() {
                 </Svg>
               </Animated.View>
             ) : null}
-            {!isChiikawa ? (
+            {isCyberpunk ? (
               <View style={[styles.topAccentStrip, { backgroundColor: colors.primary }]} />
             ) : null}
           </View>
 
-          <HudReticle variant="primary" />
+          {isCyberpunk ? <HudReticle variant="primary" /> : null}
 
-          <View style={styles.cashflowHeader}>
+          <View style={[styles.cashflowMetaRow, isFintech && styles.cashflowMetaRowCompact]}>
+            <Text
+              numberOfLines={1}
+              style={[styles.cashflowNoteText, textFontStyle, { color: colors.textMuted }]}
+            >
+              期間淨現金流 · 不含代墊與轉帳
+            </Text>
+            {savingsRate !== null ? (
+              <View
+                accessibilityLabel={`儲蓄率 ${savingsRate.toFixed(1)}%`}
+                style={[
+                  styles.savingsRateBadge,
+                  {
+                    backgroundColor: savingsRateBg,
+                    borderColor: `${savingsRateColor}${isFintech ? '38' : '55'}`,
+                    borderRadius: isChiikawa ? 999 : isFintech ? radius.sm : 6,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.savingsRateText,
+                    textFontStyle,
+                    { color: savingsRateColor },
+                  ]}
+                >
+                  儲蓄率 {savingsRate.toFixed(1)}%
+                </Text>
+              </View>
+            ) : null}
+          </View>
+
+          <View style={[styles.cashflowHeader, isFintech && styles.cashflowHeaderCompact]}>
             <View style={styles.cashflowValueBlock}>
               <Wallet
                 size={18}
@@ -805,6 +886,7 @@ export default function AnalyticsScreen() {
                 showSign
                 style={[
                   styles.netCashflowValue,
+                  textFontStyle,
                   {
                     color: kpi.netCashflow >= 0 ? colors.income : colors.expense,
                   },
@@ -819,9 +901,9 @@ export default function AnalyticsScreen() {
                     kpi.netCashflow >= 0 ? colors.incomeBg : colors.expenseBg,
                   borderColor:
                     kpi.netCashflow >= 0
-                      ? `${colors.income}55`
-                      : `${colors.expense}55`,
-                  borderRadius: isChiikawa ? 14 : HUD_RADIUS,
+                      ? `${colors.income}${isFintech ? '38' : '55'}`
+                      : `${colors.expense}${isFintech ? '38' : '55'}`,
+                  borderRadius: isChiikawa ? 14 : isFintech ? radius.md : HUD_RADIUS,
                 },
               ]}
             >
@@ -837,10 +919,11 @@ export default function AnalyticsScreen() {
             <View
               style={[
                 styles.kpiPill,
+                isFintech && styles.kpiPillCompact,
                 {
                   backgroundColor: colors.incomeBg,
-                  borderColor: `${colors.income}45`,
-                  borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
+                  borderColor: `${colors.income}${isFintech ? '33' : '45'}`,
+                  borderRadius: isChiikawa || isFintech ? radius.md : HUD_RADIUS,
                 },
               ]}
             >
@@ -853,16 +936,17 @@ export default function AnalyticsScreen() {
                 value={kpi.realIncome}
                 currency={baseCurrency}
                 prefix="+"
-                style={[styles.kpiPillValue, { color: colors.income }]}
+                style={[styles.kpiPillValue, textFontStyle, { color: colors.income }]}
               />
             </View>
             <View
               style={[
                 styles.kpiPill,
+                isFintech && styles.kpiPillCompact,
                 {
                   backgroundColor: colors.expenseBg,
-                  borderColor: `${colors.expense}45`,
-                  borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
+                  borderColor: `${colors.expense}${isFintech ? '33' : '45'}`,
+                  borderRadius: isChiikawa || isFintech ? radius.md : HUD_RADIUS,
                 },
               ]}
             >
@@ -875,69 +959,76 @@ export default function AnalyticsScreen() {
                 value={kpi.realExpense}
                 currency={baseCurrency}
                 prefix="-"
-                style={[styles.kpiPillValue, { color: colors.expense }]}
+                style={[styles.kpiPillValue, textFontStyle, { color: colors.expense }]}
               />
             </View>
           </View>
         </View>
 
-        {/* Unified Lower Nebula Violet HUD Card: Fixed Controls + Embedded Chart Carousel + Fixed Breakdown Ranking */}
+        {/* Unified Lower Card: Fixed Controls + Embedded Chart Carousel + Fixed Breakdown Ranking */}
         <View
           style={[
             styles.card,
+            isFintech && styles.cardCompact,
             {
               backgroundColor: colors.card,
               borderRadius: radius.card,
               borderWidth: isChiikawa ? 1.5 : 1,
-              borderColor: isChiikawa
+              borderColor: isFintech
                 ? colors.cardBorder
-                : (isDark ? 'rgba(139, 92, 246, 0.50)' : colors.accent),
-              shadowColor: isChiikawa ? colors.shadow : colors.accent,
-              shadowOffset: { width: 0, height: isChiikawa ? 6 : 0 },
-              shadowOpacity: isChiikawa
-                ? (isDark ? 0.28 : 0.09)
-                : (isDark ? 0.28 : 0.1),
-              shadowRadius: isChiikawa ? 14 : 16,
-              elevation: isChiikawa ? 3 : 4,
+                : isChiikawa
+                  ? colors.cardBorder
+                  : (isDark ? 'rgba(139, 92, 246, 0.50)' : colors.accent),
+              shadowColor: isFintech || isChiikawa ? colors.shadow : colors.accent,
+              shadowOffset: { width: 0, height: isFintech ? 2 : isChiikawa ? 6 : 0 },
+              shadowOpacity: isFintech
+                ? (isDark ? 0.22 : 0.05)
+                : isChiikawa
+                  ? (isDark ? 0.28 : 0.09)
+                  : (isDark ? 0.28 : 0.1),
+              shadowRadius: isFintech ? 8 : isChiikawa ? 14 : 16,
+              elevation: isFintech ? 2 : isChiikawa ? 3 : 4,
             },
           ]}
         >
-          {/* Clipped Radial Glow */}
-          <View
-            style={[
-              StyleSheet.absoluteFill,
-              styles.cardBgClip,
-              { borderRadius: radius.card },
-            ]}
-            pointerEvents="none"
-          >
-            <Svg width="100%" height="100%" preserveAspectRatio="none">
-              <Defs>
-                <RadialGradient id="analyticsBreakdownVioletGlow" cx="50%" cy="50%" r="50%">
-                  <Stop
-                    offset="0%"
-                    stopColor={isChiikawa ? colors.accent : '#8B5CF6'}
-                    stopOpacity={isChiikawa ? 0.08 : 0.15}
-                  />
-                  <Stop
-                    offset="100%"
-                    stopColor={isChiikawa ? colors.accent : '#8B5CF6'}
-                    stopOpacity={0}
-                  />
-                </RadialGradient>
-              </Defs>
-              <Circle cx="90%" cy="14%" r="125" fill="url(#analyticsBreakdownVioletGlow)" />
-            </Svg>
-            {!isChiikawa ? (
-              <View style={[styles.topAccentStrip, { backgroundColor: colors.accent }]} />
-            ) : null}
-          </View>
+          {/* Clipped Radial Glow (Cyberpunk & Chiikawa only) */}
+          {!isFintech ? (
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                styles.cardBgClip,
+                { borderRadius: radius.card },
+              ]}
+              pointerEvents="none"
+            >
+              <Svg width="100%" height="100%" preserveAspectRatio="none">
+                <Defs>
+                  <RadialGradient id="analyticsBreakdownVioletGlow" cx="50%" cy="50%" r="50%">
+                    <Stop
+                      offset="0%"
+                      stopColor={isChiikawa ? colors.accent : '#8B5CF6'}
+                      stopOpacity={isChiikawa ? 0.08 : 0.15}
+                    />
+                    <Stop
+                      offset="100%"
+                      stopColor={isChiikawa ? colors.accent : '#8B5CF6'}
+                      stopOpacity={0}
+                    />
+                  </RadialGradient>
+                </Defs>
+                <Circle cx="90%" cy="14%" r="125" fill="url(#analyticsBreakdownVioletGlow)" />
+              </Svg>
+              {isCyberpunk ? (
+                <View style={[styles.topAccentStrip, { backgroundColor: colors.accent }]} />
+              ) : null}
+            </View>
+          ) : null}
 
-          <HudReticle variant="accent" />
+          {isCyberpunk ? <HudReticle variant="accent" /> : null}
 
           {/* Fixed Header Row */}
-          <View style={styles.sectionHeader}>
-            <Text style={[styles.cardTitle, { color: colors.text }]}>
+          <View style={[styles.sectionHeader, isFintech && styles.sectionHeaderCompact]}>
+            <Text style={[styles.cardTitle, textFontStyle, { color: colors.text }]}>
               {activeSlide === 0
                 ? BREAKDOWN_TITLES[flow][dimension]
                 : `收支趨勢 · ${timeMode === 'day' ? '當日' : trendGranularity === 'day' ? '按日' : '按月'}`}
@@ -952,12 +1043,12 @@ export default function AnalyticsScreen() {
                     styles.clearChip,
                     {
                       backgroundColor: colors.primaryBg,
-                      borderColor: colors.primary,
-                      borderRadius: isChiikawa ? 999 : HUD_RADIUS,
+                      borderColor: isFintech ? `${colors.primary}55` : colors.primary,
+                      borderRadius: isChiikawa ? 999 : isFintech ? radius.sm : HUD_RADIUS,
                     },
                   ]}
                 >
-                  <Text style={[styles.clearChipText, { color: colors.primary }]}>
+                  <Text style={[styles.clearChipText, textFontStyle, { color: colors.primary }]}>
                     重設焦點
                   </Text>
                 </SpringPressable>
@@ -971,7 +1062,7 @@ export default function AnalyticsScreen() {
                   {
                     backgroundColor: colors.surfaceElevated,
                     borderColor: colors.cardBorder,
-                    borderRadius: isChiikawa ? 999 : HUD_RADIUS,
+                    borderRadius: isChiikawa ? 999 : isFintech ? radius.sm : HUD_RADIUS,
                   },
                 ]}
               >
@@ -988,7 +1079,8 @@ export default function AnalyticsScreen() {
           <View
             style={[
               styles.dualControlsWrap,
-              containerWidth >= 420 && styles.dualControlsRow,
+              isFintech && styles.dualControlsWrapCompact,
+              dualControlsSideBySide && styles.dualControlsRow,
             ]}
           >
             <SpringSegmentedControl
@@ -997,7 +1089,7 @@ export default function AnalyticsScreen() {
               onChange={handleChangeFlow}
               size="sm"
               accessibilityLabel="收支類型切換"
-              style={containerWidth >= 420 ? styles.controlHalf : undefined}
+              style={dualControlsSideBySide ? styles.controlHalf : undefined}
             />
             <SpringSegmentedControl
               options={dimensionOptions}
@@ -1005,7 +1097,7 @@ export default function AnalyticsScreen() {
               onChange={handleChangeDimension}
               size="sm"
               accessibilityLabel="統計維度切換"
-              style={containerWidth >= 420 ? styles.controlHalf : undefined}
+              style={dualControlsSideBySide ? styles.controlHalf : undefined}
             />
           </View>
 
@@ -1052,7 +1144,13 @@ export default function AnalyticsScreen() {
             }}
           >
             {/* Slide 0: Donut Chart */}
-            <View style={[styles.donutWrap, { width: chartSlideWidth }]}>
+            <View
+              style={[
+                styles.donutWrap,
+                isFintech && styles.donutWrapCompact,
+                { width: chartSlideWidth },
+              ]}
+            >
               <DonutChart
                 data={breakdownStats}
                 totalAmount={flow === 'expense' ? kpi.realExpense : kpi.realIncome}
@@ -1080,11 +1178,12 @@ export default function AnalyticsScreen() {
           </ScrollView>
 
           {/* Fixed Sync Hint + Pagination Dots Row */}
-          <View style={styles.syncDotsRow}>
+          <View style={[styles.syncDotsRow, isFintech && styles.syncDotsRowCompact]}>
             <Text
               numberOfLines={1}
               style={[
                 styles.syncHintText,
+                textFontStyle,
                 { color: selectedSlice ? colors.primary : colors.textSecondary },
               ]}
             >
@@ -1115,17 +1214,26 @@ export default function AnalyticsScreen() {
           </View>
 
           {/* Divider */}
-          <View style={[styles.cardDivider, { backgroundColor: colors.cardBorder }]} />
+          <View
+            style={[
+              styles.cardDivider,
+              isFintech && styles.cardDividerCompact,
+              {
+                backgroundColor: isFintech ? colors.divider : colors.cardBorder,
+                opacity: isFintech ? 1 : 0.7,
+              },
+            ]}
+          />
 
           {/* Fixed Breakdown Ranking List */}
           {breakdownStats.length === 0 ? (
             <View style={styles.emptyCategoryBox}>
-              <Text style={[styles.emptyCategoryText, { color: colors.textMuted }]}>
+              <Text style={[styles.emptyCategoryText, textFontStyle, { color: colors.textMuted }]}>
                 {`此期間內尚無實質${flow === 'expense' ? '支出' : '收入'}${dimension === 'category' ? '分類' : '帳戶'}資料`}
               </Text>
             </View>
           ) : (
-            <View style={styles.rankingList}>
+            <View style={[styles.rankingList, isFintech && styles.rankingListCompact]}>
               {breakdownStats.map((item, idx) => {
                 const isSelected = activeSelectedKey === item.key;
                 const isDimmed = Boolean(activeSelectedKey) && !isSelected;
@@ -1147,12 +1255,13 @@ export default function AnalyticsScreen() {
                     accessibilityHint="單擊切換圖表焦點，連按兩下跳轉至主畫面查看明細"
                     style={[
                       styles.rankingRow,
+                      isFintech && styles.rankingRowCompact,
                       {
-                        backgroundColor: isSelected
-                          ? colors.surfaceElevated
-                          : colors.surface,
+                        backgroundColor: isFintech
+                          ? (isSelected ? colors.surfaceElevated : fintechRowBg)
+                          : (isSelected ? colors.surfaceElevated : colors.surface),
                         borderColor: isSelected ? item.color : colors.cardBorder,
-                        borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
+                        borderRadius: isChiikawa || isFintech ? radius.md : HUD_RADIUS,
                         borderWidth: isChiikawa ? 1.5 : 1,
                         opacity: isDimmed ? 0.48 : 1,
                       },
@@ -1160,7 +1269,7 @@ export default function AnalyticsScreen() {
                   >
                     <View style={styles.rankingTop}>
                       <View style={styles.rankingLeft}>
-                        <Text style={[styles.rankIndex, { color: colors.textMuted }]}>
+                        <Text style={[styles.rankIndex, textFontStyle, { color: colors.textMuted }]}>
                           {String(idx + 1).padStart(2, '0')}
                         </Text>
                         <View
@@ -1168,8 +1277,8 @@ export default function AnalyticsScreen() {
                             styles.catIconBadge,
                             {
                               backgroundColor: badgeBg,
-                              borderColor: `${item.color}45`,
-                              borderRadius: isChiikawa ? 12 : HUD_RADIUS,
+                              borderColor: `${item.color}${isFintech ? '33' : '45'}`,
+                              borderRadius: isChiikawa ? 12 : isFintech ? radius.sm : HUD_RADIUS,
                             },
                           ]}
                         >
@@ -1186,14 +1295,14 @@ export default function AnalyticsScreen() {
                           >
                             {item.key}
                           </Text>
-                          <Text style={[styles.catCount, { color: colors.textMuted }]}>
+                          <Text style={[styles.catCount, textFontStyle, { color: colors.textMuted }]}>
                             {item.count} 筆交易
                           </Text>
                         </View>
                       </View>
 
                       <View style={styles.rankingRight}>
-                        <Text style={[styles.catAmount, { color: colors.text }]}>
+                        <Text style={[styles.catAmount, textFontStyle, { color: colors.text }]}>
                           {formatMoney(item.amount, baseCurrency)}
                         </Text>
                         <View
@@ -1201,12 +1310,12 @@ export default function AnalyticsScreen() {
                             styles.pctPill,
                             {
                               backgroundColor: `${item.color}1F`,
-                              borderColor: `${item.color}55`,
-                              borderRadius: isChiikawa ? 999 : 4,
+                              borderColor: `${item.color}${isFintech ? '38' : '55'}`,
+                              borderRadius: isChiikawa ? 999 : isFintech ? 6 : 4,
                             },
                           ]}
                         >
-                          <Text style={[styles.pctText, { color: item.color }]}>
+                          <Text style={[styles.pctText, textFontStyle, { color: item.color }]}>
                             {item.percentage.toFixed(1)}%
                           </Text>
                         </View>
@@ -1217,8 +1326,8 @@ export default function AnalyticsScreen() {
                       style={[
                         styles.catBarTrack,
                         {
-                          backgroundColor: colors.surfaceElevated,
-                          borderRadius: isChiikawa ? 999 : 2,
+                          backgroundColor: isFintech ? colors.divider : colors.surfaceElevated,
+                          borderRadius: isChiikawa || isFintech ? 999 : 2,
                         },
                       ]}
                     >
@@ -1228,7 +1337,7 @@ export default function AnalyticsScreen() {
                           {
                             width: `${Math.min(100, Math.max(2, item.percentage))}%`,
                             backgroundColor: item.color,
-                            borderRadius: isChiikawa ? 999 : 2,
+                            borderRadius: isChiikawa || isFintech ? 999 : 2,
                             transformOrigin: 'left center',
                             transform: [{ scaleX: rankingBarAnim }],
                           },
@@ -1247,25 +1356,32 @@ export default function AnalyticsScreen() {
           <View
             style={[
               styles.card,
+              isFintech && styles.cardCompact,
               {
                 backgroundColor: colors.card,
                 borderRadius: radius.card,
                 borderWidth: isChiikawa ? 1.5 : 1,
-                borderColor: isChiikawa ? colors.cardBorder : colors.cardBorder,
-                shadowColor: isChiikawa ? colors.shadow : colors.primary,
-                shadowOffset: { width: 0, height: isChiikawa ? 5 : 2 },
-                shadowOpacity: isChiikawa ? (isDark ? 0.25 : 0.08) : isDark ? 0.2 : 0.06,
-                shadowRadius: isChiikawa ? 12 : 10,
+                borderColor: colors.cardBorder,
+                shadowColor: isFintech || isChiikawa ? colors.shadow : colors.primary,
+                shadowOffset: { width: 0, height: isFintech ? 2 : isChiikawa ? 5 : 2 },
+                shadowOpacity: isFintech
+                  ? (isDark ? 0.22 : 0.05)
+                  : isChiikawa
+                    ? (isDark ? 0.25 : 0.08)
+                    : isDark
+                      ? 0.2
+                      : 0.06,
+                shadowRadius: isFintech ? 8 : isChiikawa ? 12 : 10,
                 elevation: 2,
               },
             ]}
           >
-            <HudReticle variant="primary" />
-            <View style={styles.sectionHeader}>
-              <Text style={[styles.cardTitle, { color: colors.text }]}>
+            {isCyberpunk ? <HudReticle variant="primary" /> : null}
+            <View style={[styles.sectionHeader, isFintech && styles.sectionHeaderCompact]}>
+              <Text style={[styles.cardTitle, textFontStyle, { color: colors.text }]}>
                 #標籤與專案支出
               </Text>
-              <Text style={[styles.tpHintText, { color: colors.textMuted }]}>
+              <Text style={[styles.tpHintText, textFontStyle, { color: colors.textMuted }]}>
                 點擊查看明細
               </Text>
             </View>
@@ -1274,11 +1390,11 @@ export default function AnalyticsScreen() {
               <View style={styles.tpSection}>
                 <View style={styles.tpSubHeader}>
                   <Hash size={13} color={colors.primary} />
-                  <Text style={[styles.tpSubTitle, { color: colors.textSecondary }]}>
+                  <Text style={[styles.tpSubTitle, textFontStyle, { color: colors.textSecondary }]}>
                     標籤支出
                   </Text>
                 </View>
-                <View style={styles.rankingList}>
+                <View style={[styles.rankingList, isFintech && styles.rankingListCompact]}>
                   {tagBreakdownStats.map((item) => (
                     <SpringPressable
                       key={`tag-${item.tag}`}
@@ -1289,10 +1405,11 @@ export default function AnalyticsScreen() {
                       accessibilityLabel={`查看標籤 ${item.tag} 的明細`}
                       style={[
                         styles.rankingRow,
+                        isFintech && styles.rankingRowCompact,
                         {
-                          backgroundColor: colors.surface,
+                          backgroundColor: isFintech ? fintechRowBg : colors.surface,
                           borderColor: colors.cardBorder,
-                          borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
+                          borderRadius: isChiikawa || isFintech ? radius.md : HUD_RADIUS,
                           borderWidth: isChiikawa ? 1.5 : 1,
                         },
                       ]}
@@ -1304,8 +1421,8 @@ export default function AnalyticsScreen() {
                               styles.catIconBadge,
                               {
                                 backgroundColor: colors.primaryBg,
-                                borderColor: colors.primaryGlow,
-                                borderRadius: isChiikawa ? 12 : HUD_RADIUS,
+                                borderColor: isFintech ? `${colors.primary}38` : colors.primaryGlow,
+                                borderRadius: isChiikawa ? 12 : isFintech ? radius.sm : HUD_RADIUS,
                               },
                             ]}
                           >
@@ -1318,13 +1435,13 @@ export default function AnalyticsScreen() {
                             >
                               #{item.tag}
                             </Text>
-                            <Text style={[styles.catCount, { color: colors.textMuted }]}>
+                            <Text style={[styles.catCount, textFontStyle, { color: colors.textMuted }]}>
                               {item.count} 筆交易
                             </Text>
                           </View>
                         </View>
                         <View style={styles.rankingRight}>
-                          <Text style={[styles.catAmount, { color: colors.text }]}>
+                          <Text style={[styles.catAmount, textFontStyle, { color: colors.text }]}>
                             {formatMoney(item.amount, baseCurrency)}
                           </Text>
                           <View
@@ -1332,12 +1449,12 @@ export default function AnalyticsScreen() {
                               styles.pctPill,
                               {
                                 backgroundColor: colors.primaryBg,
-                                borderColor: colors.primaryGlow,
-                                borderRadius: isChiikawa ? 999 : 4,
+                                borderColor: isFintech ? `${colors.primary}38` : colors.primaryGlow,
+                                borderRadius: isChiikawa ? 999 : isFintech ? 6 : 4,
                               },
                             ]}
                           >
-                            <Text style={[styles.pctText, { color: colors.primary }]}>
+                            <Text style={[styles.pctText, textFontStyle, { color: colors.primary }]}>
                               {item.percentage.toFixed(1)}%
                             </Text>
                           </View>
@@ -1347,8 +1464,8 @@ export default function AnalyticsScreen() {
                         style={[
                           styles.catBarTrack,
                           {
-                            backgroundColor: colors.surfaceElevated,
-                            borderRadius: isChiikawa ? 999 : 2,
+                            backgroundColor: isFintech ? colors.divider : colors.surfaceElevated,
+                            borderRadius: isChiikawa || isFintech ? 999 : 2,
                           },
                         ]}
                       >
@@ -1358,7 +1475,7 @@ export default function AnalyticsScreen() {
                             {
                               width: `${Math.min(100, Math.max(2, item.percentage))}%`,
                               backgroundColor: colors.primary,
-                              borderRadius: isChiikawa ? 999 : 2,
+                              borderRadius: isChiikawa || isFintech ? 999 : 2,
                             },
                           ]}
                         />
@@ -1378,11 +1495,11 @@ export default function AnalyticsScreen() {
               >
                 <View style={styles.tpSubHeader}>
                   <FolderKanban size={13} color={colors.accent} />
-                  <Text style={[styles.tpSubTitle, { color: colors.textSecondary }]}>
+                  <Text style={[styles.tpSubTitle, textFontStyle, { color: colors.textSecondary }]}>
                     專案支出
                   </Text>
                 </View>
-                <View style={styles.rankingList}>
+                <View style={[styles.rankingList, isFintech && styles.rankingListCompact]}>
                   {projectBreakdownStats.map((proj) => {
                     const projColor = proj.color || colors.primary;
                     const ratio =
@@ -1399,10 +1516,11 @@ export default function AnalyticsScreen() {
                         accessibilityLabel={`查看專案 ${proj.name} 的明細`}
                         style={[
                           styles.rankingRow,
+                          isFintech && styles.rankingRowCompact,
                           {
-                            backgroundColor: colors.surface,
+                            backgroundColor: isFintech ? fintechRowBg : colors.surface,
                             borderColor: colors.cardBorder,
-                            borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
+                            borderRadius: isChiikawa || isFintech ? radius.md : HUD_RADIUS,
                             borderWidth: isChiikawa ? 1.5 : 1,
                           },
                         ]}
@@ -1414,8 +1532,8 @@ export default function AnalyticsScreen() {
                                 styles.catIconBadge,
                                 {
                                   backgroundColor: `${projColor}1F`,
-                                  borderColor: `${projColor}55`,
-                                  borderRadius: isChiikawa ? 12 : HUD_RADIUS,
+                                  borderColor: `${projColor}${isFintech ? '38' : '55'}`,
+                                  borderRadius: isChiikawa ? 12 : isFintech ? radius.sm : HUD_RADIUS,
                                 },
                               ]}
                             >
@@ -1428,7 +1546,7 @@ export default function AnalyticsScreen() {
                               >
                                 {proj.name}
                               </Text>
-                              <Text style={[styles.catCount, { color: colors.textMuted }]}>
+                              <Text style={[styles.catCount, textFontStyle, { color: colors.textMuted }]}>
                                 {proj.count} 筆交易
                                 {proj.budgetLimit
                                   ? ` · 預算 ${formatMoney(proj.budgetLimit, baseCurrency)}`
@@ -1437,7 +1555,7 @@ export default function AnalyticsScreen() {
                             </View>
                           </View>
                           <View style={styles.rankingRight}>
-                            <Text style={[styles.catAmount, { color: colors.text }]}>
+                            <Text style={[styles.catAmount, textFontStyle, { color: colors.text }]}>
                               {formatMoney(proj.spent, baseCurrency)}
                             </Text>
                             {ratio !== null ? (
@@ -1446,12 +1564,12 @@ export default function AnalyticsScreen() {
                                   styles.pctPill,
                                   {
                                     backgroundColor: `${projColor}1F`,
-                                    borderColor: `${projColor}55`,
-                                    borderRadius: isChiikawa ? 999 : 4,
+                                    borderColor: `${projColor}${isFintech ? '38' : '55'}`,
+                                    borderRadius: isChiikawa ? 999 : isFintech ? 6 : 4,
                                   },
                                 ]}
                               >
-                                <Text style={[styles.pctText, { color: projColor }]}>
+                                <Text style={[styles.pctText, textFontStyle, { color: projColor }]}>
                                   {ratio.toFixed(0)}%
                                 </Text>
                               </View>
@@ -1463,8 +1581,8 @@ export default function AnalyticsScreen() {
                             style={[
                               styles.catBarTrack,
                               {
-                                backgroundColor: colors.surfaceElevated,
-                                borderRadius: isChiikawa ? 999 : 2,
+                                backgroundColor: isFintech ? colors.divider : colors.surfaceElevated,
+                                borderRadius: isChiikawa || isFintech ? 999 : 2,
                               },
                             ]}
                           >
@@ -1474,7 +1592,7 @@ export default function AnalyticsScreen() {
                                 {
                                   width: `${Math.min(100, Math.max(2, ratio))}%`,
                                   backgroundColor: projColor,
-                                  borderRadius: isChiikawa ? 999 : 2,
+                                  borderRadius: isChiikawa || isFintech ? 999 : 2,
                                 },
                               ]}
                             />
@@ -1492,7 +1610,7 @@ export default function AnalyticsScreen() {
         )}
       </ScrollView>
 
-      {/* Tactical Time Filter Modal */}
+      {/* Time Filter Modal */}
       <Modal
         visible={timeModalOpen}
         transparent
@@ -1508,19 +1626,19 @@ export default function AnalyticsScreen() {
               styles.pickerSheet,
               {
                 backgroundColor: colors.modalBg,
-                borderColor: isChiikawa ? colors.cardBorder : colors.primary,
-                borderTopLeftRadius: isChiikawa ? radius.card : HUD_RADIUS_LG,
-                borderTopRightRadius: isChiikawa ? radius.card : HUD_RADIUS_LG,
+                borderColor: isCyberpunk ? colors.primary : colors.cardBorder,
+                borderTopLeftRadius: isCyberpunk ? HUD_RADIUS_LG : radius.card,
+                borderTopRightRadius: isCyberpunk ? HUD_RADIUS_LG : radius.card,
                 borderWidth: isChiikawa ? 1.5 : 1,
                 borderBottomWidth: 0,
               },
             ]}
             onPress={(e) => e.stopPropagation()}
           >
-            <HudReticle variant="primary" />
+            {isCyberpunk ? <HudReticle variant="primary" /> : null}
 
             <View style={styles.pickerHeader}>
-              <Text style={[styles.pickerTitle, { color: colors.text }]}>
+              <Text style={[styles.pickerTitle, textFontStyle, { color: colors.text }]}>
                 篩選時間
               </Text>
               <Pressable
@@ -1530,7 +1648,7 @@ export default function AnalyticsScreen() {
                   {
                     backgroundColor: colors.surfaceElevated,
                     borderColor: colors.cardBorder,
-                    borderRadius: isChiikawa ? 999 : HUD_RADIUS,
+                    borderRadius: isChiikawa ? 999 : isFintech ? radius.sm : HUD_RADIUS,
                   },
                 ]}
               >
@@ -1544,7 +1662,7 @@ export default function AnalyticsScreen() {
                 {
                   backgroundColor: colors.surfaceElevated,
                   borderColor: colors.cardBorder,
-                  borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
+                  borderRadius: isChiikawa || isFintech ? radius.md : HUD_RADIUS,
                 },
               ]}
             >
@@ -1556,7 +1674,7 @@ export default function AnalyticsScreen() {
                     onPress={() => setPickerTimeTab(tab.key)}
                     style={[
                       styles.segmentedTab,
-                      isChiikawa && { borderRadius: radius.sm },
+                      (isChiikawa || isFintech) && { borderRadius: radius.sm },
                       isActive && {
                         backgroundColor: colors.primaryBg,
                         borderColor: colors.primary,
@@ -1566,6 +1684,7 @@ export default function AnalyticsScreen() {
                     <Text
                       style={[
                         styles.segmentedTabText,
+                        textFontStyle,
                         {
                           color: isActive ? colors.primary : colors.textSecondary,
                         },
@@ -1583,7 +1702,7 @@ export default function AnalyticsScreen() {
               showsVerticalScrollIndicator={false}
             >
               {pickerOptions.options.length === 0 ? (
-                <Text style={[styles.pickerEmptyText, { color: colors.textMuted }]}>
+                <Text style={[styles.pickerEmptyText, textFontStyle, { color: colors.textMuted }]}>
                   目前沒有可選擇的時間區間
                 </Text>
               ) : (
@@ -1600,7 +1719,7 @@ export default function AnalyticsScreen() {
                             ? colors.primaryBg
                             : colors.surfaceElevated,
                           borderColor: isSelected ? colors.primary : colors.cardBorder,
-                          borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
+                          borderRadius: isChiikawa || isFintech ? radius.md : HUD_RADIUS,
                         },
                         pressed && { opacity: 0.78 },
                       ]}
@@ -1608,6 +1727,7 @@ export default function AnalyticsScreen() {
                       <Text
                         style={[
                           styles.pickerOptionText,
+                          textFontStyle,
                           { color: isSelected ? colors.primary : colors.text },
                         ]}
                       >
@@ -1639,6 +1759,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     gap: 14,
   },
+  scrollContentCompact: {
+    gap: 12,
+  },
+  monoFont: {
+    fontFamily: MONO_FONT,
+  },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1661,7 +1787,6 @@ const styles = StyleSheet.create({
     borderRadius: 2,
   },
   pageTitle: {
-    fontFamily: MONO_FONT,
     fontSize: 22,
     fontWeight: '800',
     letterSpacing: 0.5,
@@ -1676,7 +1801,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   timeFilterPillText: {
-    fontFamily: MONO_FONT,
     fontSize: 12,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -1695,6 +1819,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 16,
   },
+  cardCompact: {
+    padding: 14,
+  },
   cardBgClip: {
     borderRadius: HUD_RADIUS_LG,
     overflow: 'hidden',
@@ -1706,11 +1833,41 @@ const styles = StyleSheet.create({
     right: 0,
     height: 2,
   },
+  cashflowMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 8,
+  },
+  cashflowMetaRowCompact: {
+    marginBottom: 6,
+  },
+  cashflowNoteText: {
+    flex: 1,
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.1,
+  },
+  savingsRateBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderWidth: 1,
+    flexShrink: 0,
+  },
+  savingsRateText: {
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
   cashflowHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 14,
+  },
+  cashflowHeaderCompact: {
+    marginBottom: 10,
   },
   cashflowValueBlock: {
     flex: 1,
@@ -1720,7 +1877,6 @@ const styles = StyleSheet.create({
     paddingRight: 10,
   },
   netCashflowValue: {
-    fontFamily: MONO_FONT,
     fontSize: 26,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
@@ -1747,14 +1903,16 @@ const styles = StyleSheet.create({
     padding: 11,
     gap: 8,
   },
+  kpiPillCompact: {
+    paddingVertical: 9,
+    paddingHorizontal: 11,
+  },
   kpiPillValue: {
-    fontFamily: MONO_FONT,
     fontSize: 15,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
   cardTitle: {
-    fontFamily: MONO_FONT,
     fontSize: 15,
     fontWeight: '800',
     letterSpacing: 0.3,
@@ -1764,6 +1922,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 10,
+  },
+  sectionHeaderCompact: {
+    marginBottom: 8,
   },
   sectionHeaderRight: {
     flexDirection: 'row',
@@ -1798,7 +1959,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   clearChipText: {
-    fontFamily: MONO_FONT,
     fontSize: 11,
     fontWeight: '700',
   },
@@ -1807,6 +1967,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  donutWrapCompact: {
+    paddingVertical: 2,
+  },
   trendSlideWrap: {
     paddingVertical: 4,
     justifyContent: 'center',
@@ -1814,6 +1977,10 @@ const styles = StyleSheet.create({
   dualControlsWrap: {
     gap: 8,
     marginBottom: 8,
+  },
+  dualControlsWrapCompact: {
+    gap: 6,
+    marginBottom: 4,
   },
   dualControlsRow: {
     flexDirection: 'row',
@@ -1829,9 +1996,11 @@ const styles = StyleSheet.create({
     gap: 10,
     marginTop: 6,
   },
+  syncDotsRowCompact: {
+    marginTop: 2,
+  },
   syncHintText: {
     flex: 1,
-    fontFamily: MONO_FONT,
     fontSize: 11,
     fontWeight: '600',
   },
@@ -1839,6 +2008,9 @@ const styles = StyleSheet.create({
     height: 1,
     marginTop: 10,
     opacity: 0.7,
+  },
+  cardDividerCompact: {
+    marginTop: 8,
   },
   rankingNameCol: {
     flex: 1,
@@ -1849,7 +2021,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   emptyCategoryText: {
-    fontFamily: MONO_FONT,
     fontSize: 12,
     fontWeight: '600',
   },
@@ -1857,10 +2028,18 @@ const styles = StyleSheet.create({
     marginTop: 12,
     gap: 8,
   },
+  rankingListCompact: {
+    marginTop: 10,
+    gap: 7,
+  },
   rankingRow: {
     borderRadius: HUD_RADIUS,
     borderWidth: 1,
     padding: 11,
+  },
+  rankingRowCompact: {
+    paddingVertical: 10,
+    paddingHorizontal: 11,
   },
   rankingTop: {
     flexDirection: 'row',
@@ -1873,10 +2052,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 9,
     flex: 1,
+    minWidth: 0,
   },
   rankIndex: {
     width: 20,
-    fontFamily: MONO_FONT,
     fontSize: 11,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -1895,7 +2074,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   catCount: {
-    fontFamily: MONO_FONT,
     fontSize: 10,
     fontVariant: ['tabular-nums'],
     marginTop: 1,
@@ -1903,9 +2081,10 @@ const styles = StyleSheet.create({
   rankingRight: {
     alignItems: 'flex-end',
     gap: 4,
+    marginLeft: 8,
+    flexShrink: 0,
   },
   catAmount: {
-    fontFamily: MONO_FONT,
     fontSize: 14,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
@@ -1917,7 +2096,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   pctText: {
-    fontFamily: MONO_FONT,
     fontSize: 10,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -1932,7 +2110,6 @@ const styles = StyleSheet.create({
     borderRadius: 2,
   },
   tpHintText: {
-    fontFamily: MONO_FONT,
     fontSize: 11,
     fontWeight: '600',
   },
@@ -1946,7 +2123,6 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   tpSubTitle: {
-    fontFamily: MONO_FONT,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1971,7 +2147,6 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   pickerTitle: {
-    fontFamily: MONO_FONT,
     fontSize: 16,
     fontWeight: '800',
     letterSpacing: 0.4,
@@ -2003,7 +2178,6 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   segmentedTabText: {
-    fontFamily: MONO_FONT,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -2011,7 +2185,6 @@ const styles = StyleSheet.create({
     maxHeight: 360,
   },
   pickerEmptyText: {
-    fontFamily: MONO_FONT,
     fontSize: 12,
     textAlign: 'center',
     paddingVertical: 24,
@@ -2027,7 +2200,6 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   pickerOptionText: {
-    fontFamily: MONO_FONT,
     fontSize: 13,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],

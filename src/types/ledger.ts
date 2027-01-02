@@ -244,6 +244,15 @@ export interface AiChatMessage {
   createdAt?: string;
 }
 
+export const GENERAL_AI_CHAT_CHANNEL = 'general' as const;
+
+export type AiChatHistoryMap = Record<string, AiChatMessage[]>;
+
+export function resolveAiChatChannelKey(projectId?: string | null): string {
+  const trimmed = typeof projectId === 'string' ? projectId.trim() : '';
+  return trimmed || GENERAL_AI_CHAT_CHANNEL;
+}
+
 export interface KPIStats {
   netWorth: number;
   realIncome: number;

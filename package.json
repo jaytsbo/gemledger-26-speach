@@ -1,6 +1,6 @@
 {
   "name": "gemledger-26",
-  "version": "2.2.4",
+  "version": "2.2.5",
   "description": "GemLedger-26 Mobile — Local-First 多幣別 AI 智慧記帳系統 (React Native + Expo + SQLite + Gemini 3.5 AI)",
   "main": "expo-router/entry",
   "scripts": {
@@ -9,7 +9,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "typecheck": "tsc --noEmit",
-    "test": "npx tsx --test tests/ledger.test.ts tests/ai-speed.test.ts tests/data-layer.test.ts tests/analytics-breakdown.test.ts tests/budget.test.ts tests/chiikawa-theme.test.ts tests/safe-to-spend.test.ts tests/ai-autocommit.test.ts tests/recurring-engine.test.ts tests/split-reimbursement.test.ts tests/ai-phase-b.test.ts tests/e2e-invoice.test.ts tests/deep-link-widget.test.ts",
+    "test": "npx tsx --test tests/ledger.test.ts tests/ai-speed.test.ts tests/data-layer.test.ts tests/analytics-breakdown.test.ts tests/budget.test.ts tests/chiikawa-theme.test.ts tests/safe-to-spend.test.ts tests/ai-autocommit.test.ts tests/recurring-engine.test.ts tests/split-reimbursement.test.ts tests/ai-phase-b.test.ts tests/ai-project-channels.test.ts tests/e2e-invoice.test.ts tests/deep-link-widget.test.ts tests/cyber-neural-sim.test.ts",
     "ver": "node scripts/version.mjs show",
     "ver:patch": "node scripts/version.mjs patch",
     "ver:minor": "node scripts/version.mjs minor",
@@ -32,6 +32,7 @@
   "license": "MIT",
   "dependencies": {
     "@expo/metro-runtime": "~4.0.0",
+    "@shopify/react-native-skia": "^1.5.10",
     "expo": "~52.0.0",
     "expo-asset": "~11.0.5",
     "expo-av": "~15.0.2",
@@ -52,6 +53,7 @@
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "react-native": "0.76.5",
+    "react-native-reanimated": "~3.16.1",
     "react-native-safe-area-context": "4.12.0",
     "react-native-screens": "~4.4.0",
     "react-native-svg": "15.8.0",

@@ -1,6 +1,7 @@
 import * as ImagePicker from 'expo-image-picker';
 import {
   AlertTriangle,
+  Archive,
   CheckCheck,
   Sparkles,
   X,
@@ -45,7 +46,9 @@ import {
   AIParsedDraft,
   CurrencyCode,
   ExchangeRates,
+  GENERAL_AI_CHAT_CHANNEL,
   ProjectLedger,
+  resolveAiChatChannelKey,
   TransactionInput,
 } from '../../types/ledger';
 import {
@@ -54,7 +57,10 @@ import {
   sanitizeAiAutoCommit,
 } from '../../utils/aiAutoCommit';
 import { CHIIKAWA_CHARACTERS, isMascotVisible } from '../../utils/chiikawaCompanion';
+import { computeProjectBreakdown, ProjectBreakdownStat } from '../../utils/reimbursement';
 import { AiComposerBar, AiComposerBarHandle } from './AiComposerBar';
+import { AiProjectChannelBar } from './AiProjectChannelBar';
+import { AiProjectDrawer } from './AiProjectDrawer';
 import { AiSkeletonDraftCard } from './AiSkeletonDraftCard';
 import { AutoCommitUndoBar } from './AutoCommitUndoBar';
 import {
@@ -75,12 +81,15 @@ export interface AiBookkeepChatViewHandle {
 
 export interface AiBookkeepChatViewProps {
   isActive: boolean;
+  initialProjectId?: string;
+  onInspectProject?: (projectId: string) => void;
   onDirtyChange: (dirty: boolean) => void;
   onClearStateChange?: (canClear: boolean) => void;
 }
 
 interface AutoCommitUndoState {
   txId: number | string;
+  channelId: string;
   msgId: string;
   draftIdx: number;
   itemName: string;
@@ -180,7 +189,10 @@ function toTransactionInputFromDraft(draft: AIParsedDraft): TransactionInput {
 }
 
 export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkeepChatViewProps>(
-  function AiBookkeepChatView({ isActive, onDirtyChange, onClearStateChange }, ref) {
+  function AiBookkeepChatView(
+    { isActive, initialProjectId, onInspectProject, onDirtyChange, onClearStateChange },
+    ref,
+  ) {
     const {
       colors,
       isFintech,
@@ -191,19 +203,63 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
       radius,
     } = useAppTheme();
     const settings = useLedgerStore((s) => s.settings);
+    const transactions = useLedgerStore((s) => s.transactions);
     const companion = settings.chiikawaCompanion;
     const activeCharacter =
       isChiikawa && isMascotVisible(companion?.character) ? companion.character : null;
     const showMascot = activeCharacter !== null;
     const exchangeRates = useLedgerStore((s) => s.exchangeRates);
     const baseCurrency = useLedgerStore((s) => s.baseCurrency);
-    const aiChatMessages = useLedgerStore((s) => s.aiChatMessages);
-    const setAiChatMessages = useLedgerStore((s) => s.setAiChatMessages);
-    const clearAiChat = useLedgerStore((s) => s.clearAiChat);
+    const aiChatByChannel = useLedgerStore((s) => s.aiChatByChannel);
+    const setAiChatMessagesForChannel = useLedgerStore((s) => s.setAiChatMessagesForChannel);
+    const clearAiChatChannel = useLedgerStore((s) => s.clearAiChatChannel);
+    const saveProjects = useLedgerStore((s) => s.saveProjects);
     const addTransaction = useLedgerStore((s) => s.addTransaction);
     const batchAddTransactions = useLedgerStore((s) => s.batchAddTransactions);
     const deleteTransaction = useLedgerStore((s) => s.deleteTransaction);
     const callAI = useLedgerStore((s) => s.callAI);
+
+    const [activeChannelId, setActiveChannelId] = useState<string>(() =>
+      resolveAiChatChannelKey(initialProjectId),
+    );
+    const [drawerVisible, setDrawerVisible] = useState(false);
+
+    useEffect(() => {
+      const nextKey = resolveAiChatChannelKey(initialProjectId);
+      setActiveChannelId(nextKey);
+      console.log(`[QuickAdd/AiBookkeepChatView] SyncInitialChannel - Channel:${nextKey}`);
+    }, [initialProjectId]);
+
+    const projectsList = useMemo(() => settings.projects ?? [], [settings.projects]);
+    const activeProject = useMemo(
+      () =>
+        activeChannelId === GENERAL_AI_CHAT_CHANNEL
+          ? null
+          : projectsList.find((p) => p.id === activeChannelId) ?? null,
+      [activeChannelId, projectsList],
+    );
+    const isArchivedReadOnly = Boolean(activeProject?.archived);
+
+    const projectStatsMap = useMemo(() => {
+      const list = computeProjectBreakdown(
+        transactions,
+        projectsList,
+        baseCurrency,
+        exchangeRates,
+        settings.excludedFlowCategories,
+      );
+      const map = new Map<string, ProjectBreakdownStat>();
+      for (const item of list) {
+        map.set(item.projectId, item);
+      }
+      return map;
+    }, [
+      baseCurrency,
+      exchangeRates,
+      projectsList,
+      settings.excludedFlowCategories,
+      transactions,
+    ]);
 
     const [hasComposerText, setHasComposerText] = useState(false);
     const [attachedImage, setAttachedImage] = useState<AttachedImage | null>(null);
@@ -220,8 +276,15 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
     const [undoState, setUndoState] = useState<AutoCommitUndoState | null>(null);
     const [isUndoingAutoCommit, setIsUndoingAutoCommit] = useState(false);
 
-    const displayedMessages = aiChatMessages;
+    const displayedMessages = useMemo(
+      () => aiChatByChannel[activeChannelId] ?? [],
+      [activeChannelId, aiChatByChannel],
+    );
 
+    const activeChannelIdRef = useRef(activeChannelId);
+    activeChannelIdRef.current = activeChannelId;
+    const isArchivedReadOnlyRef = useRef(isArchivedReadOnly);
+    isArchivedReadOnlyRef.current = isArchivedReadOnly;
     const composerRef = useRef<AiComposerBarHandle | null>(null);
     const attachedImageRef = useRef<AttachedImage | null>(null);
     attachedImageRef.current = attachedImage;
@@ -234,8 +297,8 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
     const imagePickSessionRef = useRef(0);
     const isActiveRef = useRef<boolean>(isActive);
     isActiveRef.current = isActive;
-    const messagesRef = useRef(aiChatMessages);
-    messagesRef.current = aiChatMessages;
+    const messagesRef = useRef(displayedMessages);
+    messagesRef.current = displayedMessages;
     const submittingDraftKeysRef = useRef<Set<string>>(new Set());
     const batchSubmittingMsgIdsRef = useRef<Set<string>>(new Set());
     const voiceSessionRef = useRef(0);
@@ -277,8 +340,13 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
     }, [clearUndoTimer]);
 
     const maybeAutoCommitDraft = useCallback(
-      async (params: { msgId: string; drafts: AIParsedDraft[]; isFallback?: boolean }) => {
-        const { msgId, drafts, isFallback } = params;
+      async (params: {
+        channelId: string;
+        msgId: string;
+        drafts: AIParsedDraft[];
+        isFallback?: boolean;
+      }) => {
+        const { channelId, msgId, drafts, isFallback } = params;
         const latestState = useLedgerStore.getState();
         const config = sanitizeAiAutoCommit(latestState.settings.aiAutoCommit);
 
@@ -307,7 +375,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
         }
 
         console.log(
-          `[QuickAdd/maybeAutoCommitDraft] Write - Msg:${msgId}, Name:${draft.name}, Amt:${draft.amount} ${draft.currency}`,
+          `[QuickAdd/maybeAutoCommitDraft] Write - Channel:${channelId}, Msg:${msgId}, Name:${draft.name}, Amt:${draft.amount} ${draft.currency}`,
         );
 
         try {
@@ -316,7 +384,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           triggerHapticSuccess();
           if (!isMountedRef.current) return;
 
-          setAiChatMessages((prev) =>
+          setAiChatMessagesForChannel(channelId, (prev) =>
             prev.map((msg) => {
               if (msg.id !== msgId) return msg;
               const prevSaved = msg.savedIndices || [];
@@ -331,6 +399,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
             const triggerKey = Date.now();
             setUndoState({
               txId: createdId,
+              channelId,
               msgId,
               draftIdx,
               itemName: draft.name,
@@ -345,7 +414,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
               }
             }, AUTO_COMMIT_UNDO_DURATION_MS);
             console.log(
-              `[QuickAdd/maybeAutoCommitDraft] UndoArmed - TxId:${createdId}, DurationMs:${AUTO_COMMIT_UNDO_DURATION_MS}`,
+              `[QuickAdd/maybeAutoCommitDraft] UndoArmed - TxId:${createdId}, Channel:${channelId}, DurationMs:${AUTO_COMMIT_UNDO_DURATION_MS}`,
             );
           } else {
             console.warn(
@@ -369,7 +438,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           }
         }
       },
-      [addTransaction, clearUndoTimer, setAiChatMessages],
+      [addTransaction, clearUndoTimer, setAiChatMessagesForChannel],
     );
 
     const handleUndoAutoCommit = useCallback(async () => {
@@ -380,14 +449,14 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
       clearUndoTimer();
       setIsUndoingAutoCommit(true);
       console.log(
-        `[QuickAdd/handleUndoAutoCommit] Start - TxId:${target.txId}, Msg:${target.msgId}`,
+        `[QuickAdd/handleUndoAutoCommit] Start - TxId:${target.txId}, Channel:${target.channelId}, Msg:${target.msgId}`,
       );
 
       try {
         await deleteTransaction(target.txId);
         triggerHapticLight();
         if (isMountedRef.current) {
-          setAiChatMessages((prev) =>
+          setAiChatMessagesForChannel(target.channelId, (prev) =>
             prev.map((msg) => {
               if (msg.id !== target.msgId) return msg;
               const prevSaved = msg.savedIndices || [];
@@ -414,7 +483,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           setIsUndoingAutoCommit(false);
         }
       }
-    }, [clearUndoTimer, deleteTransaction, setAiChatMessages]);
+    }, [clearUndoTimer, deleteTransaction, setAiChatMessagesForChannel]);
 
     // Report AI dirty state (only unsent input/media/in-flight ops; persisted chat drafts survive close)
     const isAiDirty = useMemo(
@@ -575,12 +644,15 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
     }, []);
 
     const handleConfirmClearAiChat = useCallback(async () => {
-      if (isClearingChatRef.current) return;
+      if (isClearingChatRef.current || isArchivedReadOnlyRef.current) return;
+      const targetChannelId = activeChannelIdRef.current;
       isClearingChatRef.current = true;
       setIsClearingChat(true);
-      console.log('[QuickAdd/handleConfirmClearAiChat] Clear - Clearing retained AI chat history');
+      console.log(
+        `[QuickAdd/handleConfirmClearAiChat] Clear - Channel:${targetChannelId}`,
+      );
       try {
-        await clearAiChat();
+        await clearAiChatChannel(targetChannelId);
         if (isMountedRef.current) {
           setErrorBanner(null);
           dismissUndoBar();
@@ -599,7 +671,26 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           setIsClearingChat(false);
         }
       }
-    }, [clearAiChat, dismissUndoBar]);
+    }, [clearAiChatChannel, dismissUndoBar]);
+
+    const handleSelectChannel = useCallback((nextChannelId: string) => {
+      const resolved = resolveAiChatChannelKey(nextChannelId);
+      console.log(`[QuickAdd/handleSelectChannel] Switch - Channel:${resolved}`);
+      setActiveChannelId(resolved);
+      setErrorBanner(null);
+      setAttachedImage(null);
+    }, []);
+
+    const handleCreateProjectInDrawer = useCallback(
+      async (nextProject: ProjectLedger) => {
+        const currentProjects = useLedgerStore.getState().settings.projects ?? [];
+        await saveProjects([...currentProjects, nextProject]);
+        console.log(
+          `[QuickAdd/handleCreateProjectInDrawer] Created - Id:${nextProject.id}, Name:${nextProject.name}`,
+        );
+      },
+      [saveProjects],
+    );
 
     const scrollToChatBottom = useCallback(() => {
       setTimeout(() => {
@@ -609,13 +700,21 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
 
     const handleSendAI = useCallback(
       async (overrideText?: string, fromChip = false) => {
-        if (isAnalyzingAIRef.current || isCompressingImageRef.current) {
+        if (
+          isAnalyzingAIRef.current ||
+          isCompressingImageRef.current ||
+          isArchivedReadOnlyRef.current
+        ) {
           return;
         }
         const rawText = (overrideText ?? composerRef.current?.getText() ?? '').trim();
         const currentImage = attachedImageRef.current;
 
         if (!rawText && !currentImage) return;
+
+        const targetChannelId = activeChannelIdRef.current;
+        const targetProjectId =
+          targetChannelId === GENERAL_AI_CHAT_CHANNEL ? null : targetChannelId;
 
         isAnalyzingAIRef.current = true;
         const promptText = rawText || '請辨識這張收據/發票的消費明細';
@@ -629,14 +728,14 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           createdAt: new Date().toISOString(),
         };
 
-        setAiChatMessages((prev) => [...prev, userBubble]);
+        setAiChatMessagesForChannel(targetChannelId, (prev) => [...prev, userBubble]);
         setErrorBanner(null);
         setIsAnalyzingAI(true);
         triggerHapticLight();
         scrollToChatBottom();
 
         console.log(
-          `[QuickAdd/handleSendAI] Request - TextLen:${promptText.length}, HasImage:${Boolean(currentImage)}`,
+          `[QuickAdd/handleSendAI] Request - Channel:${targetChannelId}, TextLen:${promptText.length}, HasImage:${Boolean(currentImage)}`,
         );
 
         try {
@@ -645,6 +744,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
             promptText,
             currentImage?.base64 ?? null,
             currentImage?.mimeType ?? null,
+            { projectId: targetProjectId },
           );
           if (!isMountedRef.current) return;
 
@@ -665,16 +765,19 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           };
 
           console.log(
-            `[QuickAdd/handleSendAI] Response - Drafts:${drafts.length}, Fallback:${Boolean(res.isFallback)}, Model:${res.modelUsed ?? 'none'}, ElapsedMs:${elapsedMs}, Attempts:${res.attemptCount ?? 1}`,
+            `[QuickAdd/handleSendAI] Response - Channel:${targetChannelId}, Drafts:${drafts.length}, Fallback:${Boolean(res.isFallback)}, Model:${res.modelUsed ?? 'none'}, ElapsedMs:${elapsedMs}, Attempts:${res.attemptCount ?? 1}`,
           );
 
-          setAiChatMessages((prev) => [...prev, assistantMsg]);
+          setAiChatMessagesForChannel(targetChannelId, (prev) => [...prev, assistantMsg]);
           if (!res.isFallback || drafts.length > 0) {
             if (!fromChip) composerRef.current?.clear();
             setAttachedImage(null);
           }
-          scrollToChatBottom();
+          if (activeChannelIdRef.current === targetChannelId) {
+            scrollToChatBottom();
+          }
           void maybeAutoCommitDraft({
+            channelId: targetChannelId,
             msgId: assistantMsg.id,
             drafts,
             isFallback: res.isFallback,
@@ -683,7 +786,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           if (!isMountedRef.current) return;
           const errMsg = err instanceof Error ? err.message : 'AI 解析發生錯誤';
           console.warn('[QuickAdd/handleSendAI] Error -', errMsg);
-          setAiChatMessages((prev) => [
+          setAiChatMessagesForChannel(targetChannelId, (prev) => [
             ...prev,
             {
               id: `err-${Date.now()}`,
@@ -692,7 +795,9 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
               createdAt: new Date().toISOString(),
             },
           ]);
-          scrollToChatBottom();
+          if (activeChannelIdRef.current === targetChannelId) {
+            scrollToChatBottom();
+          }
         } finally {
           isAnalyzingAIRef.current = false;
           if (isMountedRef.current) {
@@ -700,7 +805,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           }
         }
       },
-      [callAI, maybeAutoCommitDraft, scrollToChatBottom, setAiChatMessages],
+      [callAI, maybeAutoCommitDraft, scrollToChatBottom, setAiChatMessagesForChannel],
     );
 
     const handleComposerSend = useCallback(
@@ -733,8 +838,11 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
       try {
         const { base64, mimeType, durationSec } = await stopRecording();
         if (!isMountedRef.current) return;
+        const targetChannelId = activeChannelIdRef.current;
+        const targetProjectId =
+          targetChannelId === GENERAL_AI_CHAT_CHANNEL ? null : targetChannelId;
         console.log(
-          `[QuickAdd/handleFinishVoice] Captured - DurationSec:${durationSec}, MimeType:${mimeType}, Base64Len:${base64.length}`,
+          `[QuickAdd/handleFinishVoice] Captured - Channel:${targetChannelId}, DurationSec:${durationSec}, MimeType:${mimeType}, Base64Len:${base64.length}`,
         );
 
         const userBubble: AiChatMessage = {
@@ -745,14 +853,14 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           createdAt: new Date().toISOString(),
         };
 
-        setAiChatMessages((prev) => [...prev, userBubble]);
+        setAiChatMessagesForChannel(targetChannelId, (prev) => [...prev, userBubble]);
         isAnalyzingAIRef.current = true;
         setIsAnalyzingAI(true);
         triggerHapticLight();
         scrollToChatBottom();
 
         const reqStartedAt = Date.now();
-        const res = await callAI('', base64, mimeType);
+        const res = await callAI('', base64, mimeType, { projectId: targetProjectId });
         if (!isMountedRef.current) return;
         const elapsedMs = res.elapsedMs ?? Math.max(1, Date.now() - reqStartedAt);
         const assistantMsg: AiChatMessage = {
@@ -770,20 +878,24 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
         };
 
         console.log(
-          `[QuickAdd/handleFinishVoice] Response - Drafts:${assistantMsg.drafts?.length ?? 0}, Fallback:${Boolean(res.isFallback)}, Model:${res.modelUsed ?? 'none'}, ElapsedMs:${elapsedMs}, Attempts:${res.attemptCount ?? 1}`,
+          `[QuickAdd/handleFinishVoice] Response - Channel:${targetChannelId}, Drafts:${assistantMsg.drafts?.length ?? 0}, Fallback:${Boolean(res.isFallback)}, Model:${res.modelUsed ?? 'none'}, ElapsedMs:${elapsedMs}, Attempts:${res.attemptCount ?? 1}`,
         );
-        setAiChatMessages((prev) => [...prev, assistantMsg]);
-        scrollToChatBottom();
+        setAiChatMessagesForChannel(targetChannelId, (prev) => [...prev, assistantMsg]);
+        if (activeChannelIdRef.current === targetChannelId) {
+          scrollToChatBottom();
+        }
         void maybeAutoCommitDraft({
+          channelId: targetChannelId,
           msgId: assistantMsg.id,
           drafts: assistantMsg.drafts ?? [],
           isFallback: res.isFallback,
         });
       } catch (err) {
         if (!isMountedRef.current) return;
+        const targetChannelId = activeChannelIdRef.current;
         const errMsg = err instanceof Error ? err.message : '語音記帳解析失敗';
         console.warn('[QuickAdd/handleFinishVoice] Error -', errMsg);
-        setAiChatMessages((prev) => [
+        setAiChatMessagesForChannel(targetChannelId, (prev) => [
           ...prev,
           {
             id: `err-voice-${Date.now()}`,
@@ -792,7 +904,9 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
             createdAt: new Date().toISOString(),
           },
         ]);
-        scrollToChatBottom();
+        if (activeChannelIdRef.current === targetChannelId) {
+          scrollToChatBottom();
+        }
       } finally {
         isStoppingVoiceRef.current = false;
         isAnalyzingAIRef.current = false;
@@ -801,10 +915,11 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           setRecordingSeconds(0);
         }
       }
-    }, [callAI, clearRecordingTimer, maybeAutoCommitDraft, scrollToChatBottom, setAiChatMessages]);
+    }, [callAI, clearRecordingTimer, maybeAutoCommitDraft, scrollToChatBottom, setAiChatMessagesForChannel]);
 
     const handleStartVoice = useCallback(async () => {
       if (
+        isArchivedReadOnlyRef.current ||
         isAnalyzingAIRef.current ||
         isAnalyzingAI ||
         isCompressingImageRef.current ||
@@ -973,7 +1088,8 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
 
     const handleUpdateDraft = useCallback(
       (msgId: string, draftIdx: number, updated: AIParsedDraft) => {
-        setAiChatMessages((prev) =>
+        const targetChannelId = activeChannelIdRef.current;
+        setAiChatMessagesForChannel(targetChannelId, (prev) =>
           prev.map((msg) => {
             if (msg.id !== msgId || !msg.drafts) return msg;
             const nextDrafts = [...msg.drafts];
@@ -982,11 +1098,12 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           }),
         );
       },
-      [setAiChatMessages],
+      [setAiChatMessagesForChannel],
     );
 
     const handleConfirmSingleDraft = useCallback(
       async (msgId: string, draftIdx: number, draft: AIParsedDraft) => {
+        const targetChannelId = activeChannelIdRef.current;
         const lockKey = `${msgId}:${draftIdx}`;
         if (
           submittingDraftKeysRef.current.has(lockKey) ||
@@ -1005,7 +1122,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
         submittingDraftKeysRef.current.add(lockKey);
         setSubmittingDraftKeys((prev) => ({ ...prev, [lockKey]: true }));
         console.log(
-          `[QuickAdd/handleConfirmSingleDraft] Write - Key:${lockKey}, Name:${draft.name}, Amt:${draft.amount}`,
+          `[QuickAdd/handleConfirmSingleDraft] Write - Channel:${targetChannelId}, Key:${lockKey}, Name:${draft.name}, Amt:${draft.amount}`,
         );
 
         try {
@@ -1013,7 +1130,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
 
           triggerHapticSuccess();
           if (isMountedRef.current) {
-            setAiChatMessages((prev) =>
+            setAiChatMessagesForChannel(targetChannelId, (prev) =>
               prev.map((msg) => {
                 if (msg.id !== msgId) return msg;
                 const prevSaved = msg.savedIndices || [];
@@ -1037,10 +1154,11 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           }
         }
       },
-      [addTransaction, setAiChatMessages],
+      [addTransaction, setAiChatMessagesForChannel],
     );
 
     const handleBatchConfirmMessage = async (msg: AiChatMessage) => {
+      const targetChannelId = activeChannelIdRef.current;
       if (!msg.drafts || msg.drafts.length === 0) return;
       if (batchSubmittingMsgIdsRef.current.has(msg.id)) return;
 
@@ -1076,7 +1194,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
       batchSubmittingMsgIdsRef.current.add(msg.id);
       setBatchSubmittingMsgId(msg.id);
       console.log(
-        `[QuickAdd/handleBatchConfirmMessage] BatchWrite - Msg:${msg.id}, Count:${pendingEntries.length}`,
+        `[QuickAdd/handleBatchConfirmMessage] BatchWrite - Channel:${targetChannelId}, Msg:${msg.id}, Count:${pendingEntries.length}`,
       );
 
       try {
@@ -1089,7 +1207,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
 
         const writtenIndices = pendingEntries.map(({ idx }) => idx);
         if (isMountedRef.current) {
-          setAiChatMessages((prev) =>
+          setAiChatMessagesForChannel(targetChannelId, (prev) =>
             prev.map((item) => {
               if (item.id !== msg.id) return item;
               const merged = Array.from(
@@ -1114,7 +1232,8 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
     const hasAnyDraftSubmitting =
       batchSubmittingMsgId !== null || Object.keys(submittingDraftKeys).length > 0;
     const isClearChatDisabled =
-      aiChatMessages.length === 0 ||
+      displayedMessages.length === 0 ||
+      isArchivedReadOnly ||
       isClearingChat ||
       isAnalyzingAI ||
       isCompressingImage ||
@@ -1128,11 +1247,27 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
       onClearStateChange?.(!isClearChatDisabled);
     }, [isClearChatDisabled, onClearStateChange]);
 
-    const showQuickPrompts = displayedMessages.length === 0;
+    const showQuickPrompts = displayedMessages.length === 0 && !isArchivedReadOnly;
     const useSansLabels = isChiikawa || isFintech;
+    const welcomeText = activeProject
+      ? isArchivedReadOnly
+        ? `「${activeProject.name}」已封存，這裡僅保留過去的對話紀錄供查閱。`
+        : `目前在「${activeProject.name}」專屬頻道，這裡輸入的每一筆記帳都會自動歸入此專案，直接說品項與金額即可！`
+      : WELCOME_AI_MESSAGE.text;
+    const composerPlaceholder = activeProject
+      ? `記在「${activeProject.name}」...`
+      : '輸入消費描述，如：東京拉麵 1080 JPY 現金';
 
     return (
       <View style={styles.flex1}>
+        <AiProjectChannelBar
+          activeProject={activeProject}
+          projectStat={activeProject ? projectStatsMap.get(activeProject.id) : undefined}
+          baseCurrency={baseCurrency}
+          onOpenDrawer={() => setDrawerVisible(true)}
+          onInspectProject={onInspectProject}
+        />
+
         {/* Quick Example Prompt Chips (shown only when conversation is empty) */}
         {showQuickPrompts ? (
           <View
@@ -1302,7 +1437,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
                       </Text>
                     </View>
                     <Text style={[styles.bubbleText, { color: colors.text }]}>
-                      {WELCOME_AI_MESSAGE.text}
+                      {welcomeText}
                     </Text>
                   </View>
                 </View>
@@ -1337,7 +1472,7 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
                     </View>
                   ) : null}
                   <Text style={[styles.bubbleText, { color: colors.text }]}>
-                    {WELCOME_AI_MESSAGE.text}
+                    {welcomeText}
                   </Text>
                 </View>
               )}
@@ -1699,24 +1834,78 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
           />
         ) : null}
 
-        {/* Isolated Memoized AI Composer Bar / Voice Recording Bar */}
-        <AiComposerBar
-          ref={composerRef}
-          disabled={isClearingChat}
-          isAnalyzingAI={isAnalyzingAI}
-          isCompressingImage={isCompressingImage}
-          isStartingRecording={isStartingRecording}
-          hasAttachedImage={attachedImage !== null}
-          isRecording={isRecording}
-          recordingSeconds={recordingSeconds}
-          pulseAnim={pulseAnim}
-          waveAnims={waveAnims}
-          onDirtyChange={setHasComposerText}
-          onSend={handleComposerSend}
-          onPickImage={handlePickImage}
-          onStartVoice={handleStartVoice}
-          onCancelVoice={handleCancelVoice}
-          onFinishVoice={handleFinishVoice}
+        {/* Isolated Memoized AI Composer Bar / Archived Read-Only Bar */}
+        {isArchivedReadOnly && activeProject ? (
+          <View
+            style={[
+              styles.readOnlyFooter,
+              {
+                backgroundColor: colors.surface,
+                borderTopColor: isFintech ? colors.divider : colors.border,
+              },
+            ]}
+          >
+            <View style={styles.readOnlyFooterLeft}>
+              <Archive size={16} color={colors.textMuted} />
+              <Text
+                style={[styles.readOnlyFooterText, { color: colors.textSecondary }]}
+                numberOfLines={1}
+              >
+                此專案已封存，對話紀錄僅供檢視
+              </Text>
+            </View>
+            {onInspectProject ? (
+              <Pressable
+                onPress={() => onInspectProject(activeProject.id)}
+                accessibilityRole="button"
+                accessibilityLabel={`查看${activeProject.name}明細`}
+                style={[
+                  styles.readOnlyFooterBtn,
+                  {
+                    backgroundColor: colors.primaryBg,
+                    borderColor: colors.primary,
+                    borderRadius: radius.sm,
+                  },
+                ]}
+              >
+                <Text style={[styles.readOnlyFooterBtnText, { color: colors.primary }]}>
+                  查看明細
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : (
+          <AiComposerBar
+            ref={composerRef}
+            disabled={isClearingChat}
+            isAnalyzingAI={isAnalyzingAI}
+            isCompressingImage={isCompressingImage}
+            isStartingRecording={isStartingRecording}
+            hasAttachedImage={attachedImage !== null}
+            isRecording={isRecording}
+            recordingSeconds={recordingSeconds}
+            pulseAnim={pulseAnim}
+            waveAnims={waveAnims}
+            onDirtyChange={setHasComposerText}
+            onSend={handleComposerSend}
+            onPickImage={handlePickImage}
+            onStartVoice={handleStartVoice}
+            onCancelVoice={handleCancelVoice}
+            onFinishVoice={handleFinishVoice}
+            placeholder={composerPlaceholder}
+          />
+        )}
+
+        {/* Gemini-Style Left Project Channel Drawer */}
+        <AiProjectDrawer
+          visible={isActive && drawerVisible}
+          activeChannelId={activeChannelId}
+          projects={projectsList}
+          projectStatsMap={projectStatsMap}
+          baseCurrency={baseCurrency}
+          onClose={() => setDrawerVisible(false)}
+          onSelectChannel={handleSelectChannel}
+          onCreateProject={handleCreateProjectInDrawer}
         />
 
         {/* Clear AI Chat Confirmation Modal (cross-platform: iOS, Android, Web) */}
@@ -1758,10 +1947,10 @@ export const AiBookkeepChatView = forwardRef<AiBookkeepChatViewHandle, AiBookkee
                   { color: colors.text },
                 ]}
               >
-                清除 AI 對話紀錄？
+                {activeProject ? `清除「${activeProject.name}」對話？` : '清除「一般日常」對話？'}
               </Text>
               <Text style={[styles.modalMessage, { color: colors.textSecondary }]}>
-                確定要清除所有已保留的 AI 對話紀錄與未寫入的草稿嗎？已寫入帳本的交易不受影響。
+                確定要清除此頻道所有已保留的對話紀錄與未寫入草稿嗎？其他頻道與已寫入帳本的交易不受影響。
               </Text>
 
               <View style={styles.modalActions}>
@@ -2047,6 +2236,36 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     fontFamily: MONO_FONT,
+  },
+  readOnlyFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  readOnlyFooterLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 0,
+  },
+  readOnlyFooterText: {
+    flexShrink: 1,
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  readOnlyFooterBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderWidth: 1,
+  },
+  readOnlyFooterBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   sansFont: {
     fontFamily: undefined,

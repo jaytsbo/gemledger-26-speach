@@ -34,8 +34,10 @@ import {
 } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NetWorthHeroCard } from '@/components/NetWorthHeroCard';
+import { OverviewProjectsStrip } from '@/components/overview/OverviewProjectsStrip';
+import { OverviewStatusChips } from '@/components/overview/OverviewStatusChips';
 import { SplitGroupCard } from '@/components/SplitGroupCard';
-import { TransactionCard } from '@/components/TransactionCard';
+import { GroupedCardPosition, TransactionCard } from '@/components/TransactionCard';
 import { ChiikawaCharacterSprite } from '@/components/chiikawa/ChiikawaCharacterSprite';
 import { CyberNeuralBackground } from '@/components/ui/CyberNeuralBackground';
 import { HudReticle, MONO_FONT } from '@/components/ui/HudReticle';
@@ -52,6 +54,7 @@ import {
   deriveHomeTimeSelection,
   extractAvailableTimeBuckets,
   groupTransactionsByDate,
+  isExcludedFlowTransaction,
 } from '@/utils/analytics';
 import {
   DisplayDateSection,
@@ -59,8 +62,10 @@ import {
   LedgerDisplayRow,
 } from '@/utils/splitGroupDisplay';
 import { computeMonthlyBudgetSummary } from '@/utils/budget';
+import { convertCurrency, formatMoney } from '@/utils/currency';
 import { getLocalDateOffset } from '@/utils/dateTime';
 import { isMascotVisible } from '@/utils/chiikawaCompanion';
+import { computeProjectBreakdown } from '@/utils/reimbursement';
 import { computeSafeToSpendView } from '@/utils/safeToSpend';
 
 type PickerType = 'time' | 'account' | 'category' | 'project' | null;
@@ -129,6 +134,7 @@ export default function HomeScreen() {
   const [searchExpanded, setSearchExpanded] = useState(() =>
     Boolean(filters.searchQuery.trim()),
   );
+  const [filtersExpanded, setFiltersExpanded] = useState(false);
   const searchInputRef = useRef<TextInput | null>(null);
   const isActive = useScreenActive();
   const [reduceMotion, setReduceMotion] = useState(false);
@@ -319,6 +325,46 @@ export default function HomeScreen() {
     router.push('/(tabs)/budget' as Href);
   }, [router]);
 
+  const handleOpenRecurring = useCallback(() => {
+    console.log('[HomeScreen/openRecurring] Navigate - /recurring');
+    router.push('/recurring' as Href);
+  }, [router]);
+
+  const handleManageProjects = useCallback(() => {
+    console.log('[HomeScreen/manageProjects] Navigate - /settings');
+    router.push('/settings' as Href);
+  }, [router]);
+
+  const handleToggleReimbFilter = useCallback(() => {
+    const next = !filters.reimbursementOnly;
+    console.log(`[HomeScreen/statusChipReimb] Toggle - Active:${next}`);
+    setFilter({ reimbursementOnly: next });
+  }, [filters.reimbursementOnly, setFilter]);
+
+  const handleSelectProjectFromStrip = useCallback(
+    (projectId: string) => {
+      const nextId = filters.projectId === projectId ? undefined : projectId;
+      console.log(
+        `[HomeScreen/projectStripFilter] Toggle - ProjectId:${nextId ?? 'ALL'}`,
+      );
+      setFilter({ projectId: nextId });
+    },
+    [filters.projectId, setFilter],
+  );
+
+  const handleQuickAddProject = useCallback(
+    (projectId: string) => {
+      console.log(
+        `[HomeScreen/projectStripQuickAdd] Navigate - /quick-add?mode=ai&projectId=${projectId}`,
+      );
+      router.push({
+        pathname: '/quick-add',
+        params: { mode: 'ai', projectId },
+      });
+    },
+    [router],
+  );
+
   const displaySections = useMemo(
     () =>
       groupTransactionsForDisplay(
@@ -341,17 +387,17 @@ export default function HomeScreen() {
     days: availableDays,
   } = useMemo(() => extractAvailableTimeBuckets(transactions), [transactions]);
 
-  const hasActiveFilters = useMemo(() => {
-    return (
-      timeMode !== 'recent' ||
-      filters.account !== 'ALL' ||
-      filters.category !== 'ALL' ||
-      (filters.flow ?? 'ALL') !== 'ALL' ||
-      Boolean(filters.searchQuery.trim()) ||
-      Boolean(filters.tag) ||
-      Boolean(filters.projectId && filters.projectId !== 'ALL') ||
-      Boolean(filters.reimbursementOnly)
-    );
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (timeMode !== 'recent') count += 1;
+    if (filters.account !== 'ALL') count += 1;
+    if (filters.category !== 'ALL') count += 1;
+    if ((filters.flow ?? 'ALL') !== 'ALL') count += 1;
+    if (filters.searchQuery.trim()) count += 1;
+    if (filters.tag) count += 1;
+    if (filters.projectId && filters.projectId !== 'ALL') count += 1;
+    if (filters.reimbursementOnly) count += 1;
+    return count;
   }, [
     timeMode,
     filters.account,
@@ -363,7 +409,52 @@ export default function HomeScreen() {
     filters.reimbursementOnly,
   ]);
 
+  const hasActiveFilters = activeFilterCount > 0;
+
+  const pendingReimbursementCount = useMemo(
+    () =>
+      displayTransactions.reduce(
+        (sum, tx) => (tx.reimbursementStatus === 'pending' ? sum + 1 : sum),
+        0,
+      ),
+    [displayTransactions],
+  );
+
+  // Global status chips computed across ALL transactions (not truncated to recent 2 days)
+  const pendingReimbStats = useMemo(() => {
+    let count = 0;
+    let totalBase = 0;
+    for (const tx of transactions) {
+      if (tx.reimbursementStatus === 'pending') {
+        count += 1;
+        totalBase += Math.abs(
+          convertCurrency(tx.amount, tx.currency || 'TWD', baseCurrency, exchangeRates),
+        );
+      }
+    }
+    return { count, totalBase: Math.round(totalBase * 100) / 100 };
+  }, [transactions, baseCurrency, exchangeRates]);
+
+  const pendingRecurringCount = settings.pendingRecurringDrafts?.length ?? 0;
+
   const projectsList = useMemo(() => settings.projects ?? [], [settings.projects]);
+  const projectBreakdownStats = useMemo(
+    () =>
+      computeProjectBreakdown(
+        transactions,
+        projectsList,
+        baseCurrency,
+        exchangeRates,
+        settings.excludedFlowCategories,
+      ),
+    [
+      transactions,
+      projectsList,
+      baseCurrency,
+      exchangeRates,
+      settings.excludedFlowCategories,
+    ],
+  );
   const activeProjectName = useMemo(() => {
     if (!filters.projectId || filters.projectId === 'ALL') return '';
     return projectsList.find((p) => p.id === filters.projectId)?.name ?? filters.projectId;
@@ -604,6 +695,7 @@ export default function HomeScreen() {
           <View style={styles.topBarActions}>
             <SpringPressable
               onPress={handleToggleSearch}
+              hitSlop={4}
               pressedScale={0.93}
               haptic="selection"
               accessibilityRole="button"
@@ -616,13 +708,13 @@ export default function HomeScreen() {
                     isSearchVisible || hasSearchQuery ? colors.primaryBg : colors.surface,
                   borderColor:
                     isSearchVisible || hasSearchQuery ? colors.primary : colors.cardBorder,
-                  borderRadius: isCyberpunk ? radius.sm : radius.md,
+                  borderRadius: radius.md,
                   borderWidth,
                 },
               ]}
             >
               <Search
-                size={18}
+                size={17}
                 color={
                   isSearchVisible || hasSearchQuery ? colors.primary : colors.textSecondary
                 }
@@ -716,12 +808,126 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
-        {/* Horizontal Filter Pills */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterPillsRow}
-        >
+        {/* Dynamic Contextual Status Chips (hidden when nothing pending) */}
+        <OverviewStatusChips
+          pendingReimbCount={pendingReimbStats.count}
+          pendingReimbTotal={pendingReimbStats.totalBase}
+          pendingRecurringCount={pendingRecurringCount}
+          baseCurrency={baseCurrency}
+          isReimbFilterActive={Boolean(filters.reimbursementOnly)}
+          onToggleReimbFilter={handleToggleReimbFilter}
+          onOpenRecurring={handleOpenRecurring}
+        />
+
+        {/* Active Projects Strip with 1-tap AI Project Chat entry */}
+        <OverviewProjectsStrip
+          projects={projectsList}
+          projectStats={projectBreakdownStats}
+          baseCurrency={baseCurrency}
+          activeProjectId={
+            filters.projectId && filters.projectId !== 'ALL'
+              ? filters.projectId
+              : undefined
+          }
+          onSelectProject={handleSelectProjectFromStrip}
+          onQuickAddProject={handleQuickAddProject}
+          onManageProjects={handleManageProjects}
+        />
+
+        {/* Timeline Section Title with collapsible Filter toggle (all themes) */}
+        <View style={styles.timelineTitleRow}>
+          <View style={styles.timelineTitleLeft}>
+            <Filter
+              size={isFintech ? 14 : 13}
+              color={isFintech ? colors.textMuted : colors.accent}
+            />
+            {isFintech ? (
+              <>
+                <Text style={[styles.timelineTitle, styles.sansFont, { color: colors.text }]}>
+                  交易明細
+                </Text>
+                <Text style={[styles.timelineTxCount, { color: colors.textMuted }]}>
+                  {`${displayTransactions.length} 筆`}
+                </Text>
+              </>
+            ) : (
+              <>
+                <Text
+                  style={[
+                    styles.timelineTitle,
+                    !isCyberpunk && styles.sansFont,
+                    { color: colors.textSecondary },
+                  ]}
+                >
+                  交易明細時間軸
+                </Text>
+                <Text
+                  style={[
+                    styles.timelineTxCount,
+                    isCyberpunk && { fontFamily: MONO_FONT },
+                    { color: colors.textMuted },
+                  ]}
+                >
+                  {`${displayTransactions.length} 筆`}
+                </Text>
+              </>
+            )}
+          </View>
+
+          <SpringPressable
+            onPress={() => setFiltersExpanded((prev) => !prev)}
+            hitSlop={4}
+            pressedScale={0.95}
+            haptic="selection"
+            accessibilityRole="button"
+            accessibilityState={{ expanded: filtersExpanded || hasActiveFilters }}
+            accessibilityLabel="展開或收合篩選條件"
+            style={[
+              styles.fintechFilterToggle,
+              {
+                backgroundColor:
+                  filtersExpanded || hasActiveFilters
+                    ? colors.primaryBg
+                    : isFintech
+                      ? colors.card
+                      : colors.surface,
+                borderColor:
+                  filtersExpanded || hasActiveFilters ? colors.primary : colors.cardBorder,
+                borderRadius: isCyberpunk ? radius.sm : 999,
+                borderWidth,
+              },
+            ]}
+          >
+            <Filter
+              size={13}
+              color={
+                filtersExpanded || hasActiveFilters ? colors.primary : colors.textSecondary
+              }
+            />
+            <Text
+              style={[
+                styles.filterPillText,
+                !isCyberpunk && styles.sansFont,
+                {
+                  color:
+                    filtersExpanded || hasActiveFilters
+                      ? colors.primary
+                      : colors.textSecondary,
+                },
+              ]}
+            >
+              {activeFilterCount > 0 ? `篩選 (${activeFilterCount})` : '篩選'}
+            </Text>
+          </SpringPressable>
+        </View>
+
+        {/* Horizontal Filter Pills (collapsed by default on all themes unless expanded or active) */}
+        {filtersExpanded || hasActiveFilters ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterPillsRow}
+          >
           <SpringPressable
             onPress={handleOpenTimePicker}
             pressedScale={0.95}
@@ -875,6 +1081,14 @@ export default function HomeScreen() {
             >
               待收回代墊
             </Text>
+            {pendingReimbursementCount > 0 && !filters.reimbursementOnly ? (
+              <View
+                style={[
+                  styles.filterPendingDot,
+                  { backgroundColor: colors.warning },
+                ]}
+              />
+            ) : null}
           </SpringPressable>
 
           {projectsList.length > 0 && (
@@ -1017,28 +1231,14 @@ export default function HomeScreen() {
               </Text>
             </SpringPressable>
           )}
-        </ScrollView>
-
-        {/* Timeline Section Title */}
-        <View style={styles.timelineTitleRow}>
-          <View style={styles.timelineTitleLeft}>
-            <Filter size={13} color={isFintech ? colors.primary : colors.accent} />
-            <Text
-              style={[
-                styles.timelineTitle,
-                !isCyberpunk && styles.sansFont,
-                { color: colors.textSecondary },
-              ]}
-            >
-              交易明細時間軸
-            </Text>
-          </View>
-        </View>
+          </ScrollView>
+        ) : null}
       </View>
     ),
     [
       colors,
       chipPulse,
+      isDark,
       isFintech,
       isCyberpunk,
       isChiikawa,
@@ -1064,6 +1264,22 @@ export default function HomeScreen() {
       timeMode,
       timePillLabel,
       hasActiveFilters,
+      activeFilterCount,
+      pendingReimbursementCount,
+      pendingReimbStats.count,
+      pendingReimbStats.totalBase,
+      pendingRecurringCount,
+      projectsList,
+      projectBreakdownStats,
+      filters.projectId,
+      filtersExpanded,
+      baseCurrency,
+      handleToggleReimbFilter,
+      handleOpenRecurring,
+      handleSelectProjectFromStrip,
+      handleQuickAddProject,
+      handleManageProjects,
+      displayTransactions.length,
       handleReset,
     ],
   );
@@ -1073,6 +1289,36 @@ export default function HomeScreen() {
   const renderSectionHeader = useCallback(
     ({ section }: { section: DisplayDateSection }) => {
       const { title, badge } = formatDateHeader(section.date, todayKey, yesterdayKey);
+      let dailyExpense = 0;
+      let dailyIncome = 0;
+      let sectionPendingCount = 0;
+
+      const collectTx = (tx: Transaction) => {
+        if (tx.reimbursementStatus === 'pending') {
+          sectionPendingCount += 1;
+        }
+        // Reimbursement Exclusion Invariant: skip excluded categories & reimbursement records
+        if (isExcludedFlowTransaction(tx, settings.excludedFlowCategories)) return;
+        const converted = convertCurrency(
+          tx.amount,
+          tx.currency || 'TWD',
+          baseCurrency,
+          exchangeRates,
+        );
+        if (converted < 0) dailyExpense += Math.abs(converted);
+        else if (converted > 0) dailyIncome += converted;
+      };
+
+      for (const row of section.data) {
+        if (row.kind === 'splitGroup') {
+          for (const subTx of row.items) collectTx(subTx);
+        } else {
+          collectTx(row.transaction);
+        }
+      }
+
+      const showDailySummary = dailyExpense > 0 || dailyIncome > 0;
+
       return (
         <View style={styles.sectionHeader}>
           <View style={styles.sectionHeaderLeft}>
@@ -1107,41 +1353,177 @@ export default function HomeScreen() {
                 </Text>
               </View>
             )}
+            {sectionPendingCount > 0 ? (
+              <View
+                style={[
+                  styles.sectionPendingBadge,
+                  {
+                    backgroundColor: colors.warningBg,
+                    borderColor: isDark
+                      ? 'rgba(251, 191, 36, 0.35)'
+                      : 'rgba(180, 83, 9, 0.25)',
+                    borderRadius: isCyberpunk ? 4 : 999,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.sectionPendingBadgeText,
+                    isCyberpunk && { fontFamily: MONO_FONT },
+                    { color: colors.warning },
+                  ]}
+                >
+                  {`代墊中 ${sectionPendingCount}`}
+                </Text>
+              </View>
+            ) : null}
           </View>
+
+          {showDailySummary ? (
+            <View style={styles.sectionDailyTotals}>
+              {dailyIncome > 0 ? (
+                <Text
+                  style={[
+                    styles.sectionDailyText,
+                    isCyberpunk && { fontFamily: MONO_FONT },
+                    { color: colors.income },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {`+${formatMoney(dailyIncome, baseCurrency)}`}
+                </Text>
+              ) : null}
+              {dailyExpense > 0 ? (
+                <Text
+                  style={[
+                    styles.sectionDailyText,
+                    isCyberpunk && { fontFamily: MONO_FONT },
+                    { color: colors.textMuted },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {`-${formatMoney(dailyExpense, baseCurrency)}`}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
         </View>
       );
     },
     [
       todayKey,
       yesterdayKey,
+      baseCurrency,
+      exchangeRates,
+      settings.excludedFlowCategories,
       colors.textSecondary,
+      colors.textMuted,
+      colors.income,
+      colors.warning,
+      colors.warningBg,
       colors.primaryBg,
       colors.primaryGlow,
       colors.primary,
+      isDark,
       isFintech,
       isCyberpunk,
     ],
   );
 
   const renderItem = useCallback(
-    ({ item }: { item: LedgerDisplayRow }) => (
-      <View style={styles.txItemWrapper}>
-        {item.kind === 'splitGroup' ? (
+    ({
+      item,
+      index,
+      section,
+    }: {
+      item: LedgerDisplayRow;
+      index: number;
+      section: DisplayDateSection;
+    }) => {
+      const hasPendingReimb =
+        item.kind === 'splitGroup'
+          ? item.items.some((tx) => tx.reimbursementStatus === 'pending')
+          : item.transaction.reimbursementStatus === 'pending';
+
+      const totalRows = section.data.length;
+      const groupedPosition: GroupedCardPosition =
+        totalRows <= 1
+          ? 'single'
+          : index === 0
+            ? 'first'
+            : index === totalRows - 1
+              ? 'last'
+              : 'middle';
+
+      const rowBottomGapStyle =
+        groupedPosition === 'first' || groupedPosition === 'middle'
+          ? styles.txItemGroupedNoGap
+          : styles.txItemWrapper;
+
+      const cardNode =
+        item.kind === 'splitGroup' ? (
           <SplitGroupCard
             group={item}
             baseCurrency={baseCurrency}
             exchangeRates={exchangeRates}
+            groupedPosition={groupedPosition}
           />
         ) : (
           <TransactionCard
             transaction={item.transaction}
             baseCurrency={baseCurrency}
             exchangeRates={exchangeRates}
+            groupedPosition={groupedPosition}
           />
-        )}
-      </View>
-    ),
-    [baseCurrency, exchangeRates],
+        );
+
+      if (hasPendingReimb) {
+        const isFirstLike = groupedPosition === 'single' || groupedPosition === 'first';
+        const isLastLike = groupedPosition === 'single' || groupedPosition === 'last';
+        return (
+          <View
+            style={[
+              rowBottomGapStyle,
+              styles.fintechPendingTxWrapper,
+              {
+                borderLeftColor: colors.warning,
+                backgroundColor: isDark
+                  ? 'rgba(251, 191, 36, 0.055)'
+                  : 'rgba(180, 83, 9, 0.035)',
+                borderTopRightRadius: isFirstLike ? radius.card : 0,
+                borderBottomRightRadius: isLastLike ? radius.card : 0,
+                borderTopLeftRadius: isFirstLike ? 6 : 0,
+                borderBottomLeftRadius: isLastLike ? 6 : 0,
+              },
+            ]}
+          >
+            {item.kind === 'splitGroup' ? (
+              <View style={styles.fintechPendingSplitEyebrow}>
+                <View
+                  style={[
+                    styles.pendingSummaryDot,
+                    { backgroundColor: colors.warning },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.fintechPendingSplitText,
+                    isCyberpunk && { fontFamily: MONO_FONT },
+                    { color: colors.warning },
+                  ]}
+                >
+                  含代墊中明細
+                </Text>
+              </View>
+            ) : null}
+            {cardNode}
+          </View>
+        );
+      }
+
+      return <View style={rowBottomGapStyle}>{cardNode}</View>;
+    },
+    [baseCurrency, exchangeRates, isCyberpunk, isDark, colors.warning, radius.card],
   );
 
   return (
@@ -1524,8 +1906,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   headerIconBtn: {
-    minWidth: 44,
-    minHeight: 44,
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1545,15 +1927,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingRight: 8,
+    paddingVertical: 2,
+    paddingRight: 16,
   },
   filterPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
     minHeight: 34,
-    paddingHorizontal: 11,
+    paddingHorizontal: 12,
     paddingVertical: 7,
+  },
+  filterPendingDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    marginLeft: 1,
   },
   filterPillText: {
     fontFamily: MONO_FONT,
@@ -1565,13 +1954,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     marginTop: 2,
     marginBottom: 2,
+    paddingHorizontal: 2,
   },
   timelineTitleLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 7,
+    flexShrink: 1,
+  },
+  timelineTitleRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   timelineTitle: {
     fontFamily: MONO_FONT,
@@ -1579,10 +1976,46 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.4,
   },
+  timelineCountBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  timelineCountBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  pendingSummaryChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  pendingSummaryDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+  },
+  pendingSummaryText: {
+    fontSize: 10,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  timelineTxCount: {
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     marginTop: 14,
     marginBottom: 8,
     paddingHorizontal: 2,
@@ -1590,11 +2023,34 @@ const styles = StyleSheet.create({
   sectionHeaderLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 7,
+    flexShrink: 1,
   },
   sectionDateText: {
     fontFamily: MONO_FONT,
     fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  sectionPendingBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  sectionPendingBadgeText: {
+    fontSize: 9,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  sectionDailyTotals: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
+  },
+  sectionDailyText: {
+    fontSize: 11,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
@@ -1611,6 +2067,38 @@ const styles = StyleSheet.create({
   },
   txItemWrapper: {
     marginBottom: 8,
+  },
+  txItemGroupedNoGap: {
+    marginBottom: 0,
+  },
+  fintechFilterToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    minHeight: 32,
+  },
+  fintechPendingTxWrapper: {
+    borderLeftWidth: 3,
+    borderTopLeftRadius: 6,
+    borderBottomLeftRadius: 6,
+    paddingLeft: 8,
+    paddingRight: 2,
+    paddingVertical: 2,
+  },
+  fintechPendingSplitEyebrow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 4,
+    paddingTop: 2,
+    paddingBottom: 4,
+  },
+  fintechPendingSplitText: {
+    fontSize: 10,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   emptyBox: {
     alignItems: 'center',

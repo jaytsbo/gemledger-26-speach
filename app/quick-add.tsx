@@ -34,6 +34,7 @@ export default function QuickAddModalScreen() {
     editId?: string | string[];
     mode?: string | string[];
     voice?: string | string[];
+    projectId?: string | string[];
   }>();
   const deepLink = useMemo(
     () =>
@@ -41,8 +42,9 @@ export default function QuickAddModalScreen() {
         mode: params.mode,
         voice: params.voice,
         editId: params.editId,
+        projectId: params.projectId,
       }),
-    [params.mode, params.voice, params.editId],
+    [params.mode, params.voice, params.editId, params.projectId],
   );
   const editId = deepLink.editId;
   const initialModeParam: ModalMode = deepLink.initialMode;
@@ -51,6 +53,7 @@ export default function QuickAddModalScreen() {
   const transactions = useLedgerStore((s) => s.transactions);
   const initialized = useLedgerStore((s) => s.initialized);
   const initialize = useLedgerStore((s) => s.initialize);
+  const setFilter = useLedgerStore((s) => s.setFilter);
 
   const editingTransaction = useMemo(() => {
     if (!editId) return undefined;
@@ -166,6 +169,25 @@ export default function QuickAddModalScreen() {
     aiViewRef.current?.requestClearChat();
   }, []);
 
+  const handleInspectProject = useCallback(
+    (projectId: string) => {
+      console.log(`[QuickAdd/inspectProject] FilterOverview - ProjectId:${projectId}`);
+      setFilter({
+        projectId,
+        year: 'ALL',
+        month: 'ALL',
+        date: '',
+        account: 'ALL',
+        category: 'ALL',
+        flow: 'ALL',
+        tag: undefined,
+        reimbursementOnly: false,
+      });
+      router.replace('/(tabs)');
+    },
+    [router, setFilter],
+  );
+
   const isEditing = Boolean(editingTransaction || editId);
   const showClearAction = activeMode === 'ai' && !editId;
 
@@ -183,10 +205,14 @@ export default function QuickAddModalScreen() {
         <View
           style={[
             styles.header,
-            { borderBottomColor: colors.border, backgroundColor: colors.surface },
+            isFintech && styles.fintechHeader,
+            {
+              borderBottomColor: isFintech ? colors.divider : colors.border,
+              backgroundColor: colors.surface,
+            },
           ]}
         >
-          <View style={styles.headerTopRow}>
+          <View style={[styles.headerTopRow, isFintech && styles.fintechHeaderTopRow]}>
             <SpringPressable
               onPress={handleRequestClose}
               pressedScale={0.92}
@@ -196,9 +222,9 @@ export default function QuickAddModalScreen() {
               style={[
                 styles.headerIconBtn,
                 {
-                  backgroundColor: colors.chipBg,
+                  backgroundColor: isFintech ? colors.surfaceElevated : colors.chipBg,
                   borderColor: colors.border,
-                  borderRadius: isChiikawa ? 999 : radius.sm,
+                  borderRadius: isChiikawa ? 999 : isFintech ? radius.md : radius.sm,
                   borderWidth,
                 },
               ]}
@@ -286,6 +312,8 @@ export default function QuickAddModalScreen() {
             <AiBookkeepChatView
               ref={aiViewRef}
               isActive={activeMode === 'ai'}
+              initialProjectId={deepLink.projectId}
+              onInspectProject={handleInspectProject}
               onDirtyChange={setAiDirty}
               onClearStateChange={setCanClearAiChat}
             />
@@ -405,11 +433,19 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
     borderBottomWidth: 1,
   },
+  fintechHeader: {
+    paddingHorizontal: 12,
+    paddingTop: 6,
+    paddingBottom: 6,
+  },
   headerTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
+  },
+  fintechHeaderTopRow: {
+    gap: 8,
   },
   headerIconBtn: {
     width: 44,

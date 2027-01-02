@@ -12,6 +12,7 @@ export interface HudReticleProps {
   size?: number;
   thickness?: number;
   inset?: number;
+  corners?: 'all' | 'top' | 'bottom';
 }
 
 export function HudReticle({
@@ -20,12 +21,15 @@ export function HudReticle({
   size = HUD_RETICLE_SIZE,
   thickness = HUD_RETICLE_WIDTH,
   inset = 0,
+  corners = 'all',
 }: HudReticleProps): JSX.Element | null {
   const { colors, showHudReticle } = useAppTheme();
   if (!showHudReticle) {
     return null;
   }
   const reticleColor = color ?? (variant === 'accent' ? colors.accent : colors.primary);
+  const showTop = corners === 'all' || corners === 'top';
+  const showBottom = corners === 'all' || corners === 'bottom';
 
   const cornerBase: ViewStyle = {
     position: 'absolute',
@@ -36,58 +40,66 @@ export function HudReticle({
 
   return (
     <View pointerEvents="none" style={styles.overlay}>
-      <View
-        pointerEvents="none"
-        style={[
-          cornerBase,
-          {
-            top: inset,
-            left: inset,
-            borderTopWidth: thickness,
-            borderLeftWidth: thickness,
-            borderTopLeftRadius: 2,
-          },
-        ]}
-      />
-      <View
-        pointerEvents="none"
-        style={[
-          cornerBase,
-          {
-            top: inset,
-            right: inset,
-            borderTopWidth: thickness,
-            borderRightWidth: thickness,
-            borderTopRightRadius: 2,
-          },
-        ]}
-      />
-      <View
-        pointerEvents="none"
-        style={[
-          cornerBase,
-          {
-            bottom: inset,
-            left: inset,
-            borderBottomWidth: thickness,
-            borderLeftWidth: thickness,
-            borderBottomLeftRadius: 2,
-          },
-        ]}
-      />
-      <View
-        pointerEvents="none"
-        style={[
-          cornerBase,
-          {
-            bottom: inset,
-            right: inset,
-            borderBottomWidth: thickness,
-            borderRightWidth: thickness,
-            borderBottomRightRadius: 2,
-          },
-        ]}
-      />
+      {showTop ? (
+        <>
+          <View
+            pointerEvents="none"
+            style={[
+              cornerBase,
+              {
+                top: inset,
+                left: inset,
+                borderTopWidth: thickness,
+                borderLeftWidth: thickness,
+                borderTopLeftRadius: 2,
+              },
+            ]}
+          />
+          <View
+            pointerEvents="none"
+            style={[
+              cornerBase,
+              {
+                top: inset,
+                right: inset,
+                borderTopWidth: thickness,
+                borderRightWidth: thickness,
+                borderTopRightRadius: 2,
+              },
+            ]}
+          />
+        </>
+      ) : null}
+      {showBottom ? (
+        <>
+          <View
+            pointerEvents="none"
+            style={[
+              cornerBase,
+              {
+                bottom: inset,
+                left: inset,
+                borderBottomWidth: thickness,
+                borderLeftWidth: thickness,
+                borderBottomLeftRadius: 2,
+              },
+            ]}
+          />
+          <View
+            pointerEvents="none"
+            style={[
+              cornerBase,
+              {
+                bottom: inset,
+                right: inset,
+                borderBottomWidth: thickness,
+                borderRightWidth: thickness,
+                borderBottomRightRadius: 2,
+              },
+            ]}
+          />
+        </>
+      ) : null}
     </View>
   );
 }

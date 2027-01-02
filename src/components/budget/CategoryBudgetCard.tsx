@@ -71,14 +71,17 @@ export function CategoryBudgetCard({
   onToggleExpand,
   onEdit,
 }: CategoryBudgetCardProps) {
-  const { colors, isDark, preset, isChiikawa, radius } = useAppTheme();
+  const { colors, isDark, preset, isFintech, isCyberpunk, isChiikawa, showHudReticle, radius } =
+    useAppTheme();
   const statusColor = getStatusColor(item.status, colors);
   const catMeta = getCategoryMeta(item.category, preset);
   const catColor = isChiikawa ? catMeta.color : item.color;
   const isOver = item.remaining < 0;
   const fillPct = Math.min(100, Math.max(0, item.percentage));
   const paceTickPct =
-    pace.pacePct !== null ? Math.min(100, Math.max(0, pace.pacePct)) : null;
+    pace.isCurrentMonth && pace.pacePct !== null
+      ? Math.min(100, Math.max(0, pace.pacePct))
+      : null;
   const paceBadge = getPaceBadge(item.paceDeltaPct, colors);
 
   return (
@@ -91,25 +94,25 @@ export function CategoryBudgetCard({
         styles.card,
         {
           backgroundColor: colors.card,
-          borderRadius: isChiikawa ? radius.card : HUD_RADIUS,
+          borderRadius: isCyberpunk ? HUD_RADIUS : radius.card,
           borderWidth: isChiikawa ? 1.5 : 1,
           borderColor: expanded ? colors.primary : colors.cardBorder,
-          shadowColor: isChiikawa
-            ? colors.shadow
-            : expanded
-              ? colors.primary
-              : colors.shadow,
-          shadowOffset: { width: 0, height: isChiikawa ? 4 : 0 },
+          shadowColor: isCyberpunk && expanded ? colors.primary : colors.shadow,
+          shadowOffset: { width: 0, height: isCyberpunk ? 0 : isChiikawa ? 4 : 2 },
           shadowOpacity: isChiikawa
             ? (isDark ? 0.24 : 0.07)
-            : expanded
-              ? (isDark ? 0.3 : 0.14)
-              : 0,
+            : isFintech
+              ? (isDark ? 0.2 : 0.05)
+              : expanded
+                ? (isDark ? 0.3 : 0.14)
+                : 0,
+          shadowRadius: isFintech ? 8 : 10,
+          elevation: isFintech ? (expanded ? 2 : 1) : 2,
         },
         pressed && styles.pressed,
       ]}
     >
-      {expanded ? <HudReticle variant="primary" size={7} inset={1} /> : null}
+      {expanded && showHudReticle ? <HudReticle variant="primary" size={7} inset={1} /> : null}
 
       {/* Row 1: Category Icon + Name + Subtle Override Dot | Remaining/Overrun + % */}
       <View style={styles.topRow}>
@@ -120,7 +123,7 @@ export function CategoryBudgetCard({
               {
                 backgroundColor: catMeta.bgColor,
                 borderColor: `${catColor}45`,
-                borderRadius: isChiikawa ? 12 : HUD_RADIUS,
+                borderRadius: isChiikawa ? 12 : isFintech ? 10 : HUD_RADIUS,
               },
             ]}
           >
@@ -138,7 +141,9 @@ export function CategoryBudgetCard({
                 styles.overrideDot,
                 {
                   backgroundColor: colors.accent,
-                  shadowColor: colors.accent,
+                  shadowColor: isCyberpunk ? colors.accent : 'transparent',
+                  shadowOpacity: isCyberpunk ? 0.9 : 0,
+                  elevation: isCyberpunk ? 2 : 0,
                 },
               ]}
             />
@@ -148,12 +153,22 @@ export function CategoryBudgetCard({
         <View style={styles.rightCluster}>
           <Text
             numberOfLines={1}
-            style={[styles.remainingText, { color: statusColor }]}
+            style={[
+              styles.remainingText,
+              { color: statusColor },
+              !isCyberpunk && styles.sansFont,
+            ]}
           >
             {isOver ? '超支 ' : '剩 '}
             {formatMoney(Math.abs(item.remaining), currency)}
           </Text>
-          <Text style={[styles.pctText, { color: colors.textMuted }]}>
+          <Text
+            style={[
+              styles.pctText,
+              { color: colors.textMuted },
+              !isCyberpunk && styles.sansFont,
+            ]}
+          >
             {Math.round(item.percentage)}%
           </Text>
         </View>
@@ -165,12 +180,12 @@ export function CategoryBudgetCard({
           style={[
             styles.progressTrack,
             {
-              backgroundColor: isChiikawa
-                ? colors.surfaceElevated
-                : isDark
+              backgroundColor: isCyberpunk
+                ? isDark
                   ? 'rgba(255, 255, 255, 0.08)'
-                  : colors.chipBg,
-              borderRadius: isChiikawa ? 999 : 4,
+                  : colors.chipBg
+                : colors.surfaceElevated,
+              borderRadius: isCyberpunk ? 4 : 999,
             },
           ]}
         >
@@ -180,9 +195,9 @@ export function CategoryBudgetCard({
               {
                 width: `${fillPct}%`,
                 backgroundColor: statusColor,
-                shadowColor: statusColor,
-                shadowOpacity: isChiikawa ? 0 : 0.55,
-                borderRadius: isChiikawa ? 999 : 4,
+                shadowColor: isCyberpunk ? statusColor : 'transparent',
+                shadowOpacity: isCyberpunk ? 0.55 : 0,
+                borderRadius: isCyberpunk ? 4 : 999,
               },
             ]}
           />
@@ -196,9 +211,13 @@ export function CategoryBudgetCard({
                 left: `${paceTickPct}%`,
                 backgroundColor: isChiikawa
                   ? colors.text
-                  : isDark
-                    ? 'rgba(240, 249, 255, 0.88)'
-                    : 'rgba(15, 23, 42, 0.72)',
+                  : isFintech
+                    ? isDark
+                      ? 'rgba(248, 250, 252, 0.85)'
+                      : 'rgba(15, 23, 42, 0.65)'
+                    : isDark
+                      ? 'rgba(240, 249, 255, 0.88)'
+                      : 'rgba(15, 23, 42, 0.72)',
                 opacity: isChiikawa ? 0.5 : 1,
               },
             ]}
@@ -208,122 +227,277 @@ export function CategoryBudgetCard({
 
       {/* Expanded Accordion Details */}
       {expanded ? (
-        <View style={styles.expandedSection}>
-          <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+        isFintech ? (
+          <View style={styles.expandedSection}>
+            <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
-          <View style={styles.boxesRow}>
-            <View
-              style={[
-                styles.statBox,
-                {
-                  backgroundColor: colors.surfaceElevated,
-                  borderColor: colors.border,
-                  borderRadius: isChiikawa ? radius.sm : 6,
-                },
-              ]}
-            >
-              <Text style={[styles.statLabel, { color: colors.textMuted }]}>
-                實支 / 上限
-              </Text>
+            <View style={styles.fintechSummaryRow}>
               <Text
-                style={[styles.statValue, { color: colors.text }]}
+                style={[styles.fintechSummaryText, { color: colors.textSecondary }]}
                 numberOfLines={1}
-                adjustsFontSizeToFit
               >
-                {formatMoney(item.spent, currency)} / {formatMoney(item.limit, currency)}
+                實支 {formatMoney(item.spent, currency)} / 上限 {formatMoney(item.limit, currency)}
               </Text>
+              <View style={styles.fintechPillsRow}>
+                {paceBadge ? (
+                  <View
+                    style={[
+                      styles.microPill,
+                      {
+                        backgroundColor: paceBadge.bg,
+                        borderColor: `${paceBadge.color}45`,
+                        borderRadius: 999,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.microPillText,
+                        styles.sansFont,
+                        { color: paceBadge.color },
+                      ]}
+                    >
+                      {paceBadge.label}
+                    </Text>
+                  </View>
+                ) : null}
+
+                {item.isOverride ? (
+                  <View
+                    style={[
+                      styles.microPill,
+                      {
+                        backgroundColor: colors.accentBg,
+                        borderColor: `${colors.accent}45`,
+                        borderRadius: 999,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.microPillText,
+                        styles.sansFont,
+                        { color: colors.accent },
+                      ]}
+                    >
+                      本月微調
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
             </View>
 
-            <View
-              style={[
-                styles.statBox,
-                {
-                  backgroundColor: colors.surfaceElevated,
-                  borderColor: colors.border,
-                  borderRadius: isChiikawa ? radius.sm : 6,
-                },
-              ]}
-            >
-              <Text style={[styles.statLabel, { color: colors.textMuted }]}>
-                日均可用
-              </Text>
-              <Text
+            <View style={styles.boxesRow}>
+              <View
                 style={[
-                  styles.statValue,
-                  { color: isOver ? colors.expense : colors.income },
+                  styles.fintechMetricTile,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderColor: colors.border,
+                    borderRadius: radius.md,
+                  },
                 ]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
               >
-                {pace.isPastMonth
-                  ? '已結束'
-                  : `${formatMoney(item.dailySafeSpend, currency)}/日`}
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.expandedFooter}>
-            <View style={styles.pillsWrap}>
-              {paceBadge ? (
-                <View
+                <Text style={[styles.fintechTileLabel, { color: colors.textMuted }]}>
+                  日均可用
+                </Text>
+                <Text
                   style={[
-                    styles.microPill,
-                    {
-                      backgroundColor: paceBadge.bg,
-                      borderColor: `${paceBadge.color}50`,
-                      borderRadius: isChiikawa ? 999 : 5,
-                    },
+                    styles.fintechTileValue,
+                    { color: isOver ? colors.expense : colors.income },
                   ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
                 >
-                  <Text style={[styles.microPillText, { color: paceBadge.color }]}>
-                    {paceBadge.label}
+                  {pace.isPastMonth
+                    ? '已結束'
+                    : formatMoney(item.dailySafeSpend, currency)}
+                </Text>
+                <Text style={[styles.fintechTileSub, { color: colors.textMuted }]}>
+                  {pace.isPastMonth ? '歷史週期' : '每日額度'}
+                </Text>
+              </View>
+
+              <View
+                style={[
+                  styles.fintechMetricTile,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderColor: colors.border,
+                    borderRadius: radius.md,
+                  },
+                ]}
+              >
+                <Text style={[styles.fintechTileLabel, { color: colors.textMuted }]}>
+                  剩餘天數
+                </Text>
+                <Text
+                  style={[styles.fintechTileValue, { color: colors.text }]}
+                  numberOfLines={1}
+                >
+                  {pace.isPastMonth ? '0 天' : `${pace.remainingDays} 天`}
+                </Text>
+                <Text style={[styles.fintechTileSub, { color: colors.textMuted }]}>
+                  共 {pace.daysInMonth} 天
+                </Text>
+              </View>
+
+              <SpringPressable
+                onPress={(event: GestureResponderEvent) => {
+                  event?.stopPropagation?.();
+                  onEdit();
+                }}
+                pressedScale={0.96}
+                haptic="selection"
+                accessibilityRole="button"
+                accessibilityLabel={`編輯 ${item.category} 預算額度`}
+                style={[
+                  styles.fintechMetricTile,
+                  styles.fintechEditTile,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderColor: `${colors.primary}66`,
+                    borderRadius: radius.md,
+                  },
+                ]}
+              >
+                <View style={styles.fintechEditLabelRow}>
+                  <Pencil size={11} color={colors.primary} strokeWidth={2.2} />
+                  <Text style={[styles.fintechTileLabel, { color: colors.primary }]}>
+                    編輯上限
                   </Text>
                 </View>
-              ) : null}
-
-              {item.isOverride ? (
-                <View
-                  style={[
-                    styles.microPill,
-                    {
-                      backgroundColor: colors.accentBg,
-                      borderColor: `${colors.accent}55`,
-                      borderRadius: isChiikawa ? 999 : 5,
-                    },
-                  ]}
+                <Text
+                  style={[styles.fintechTileValue, { color: colors.primary }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
                 >
-                  <Text style={[styles.microPillText, { color: colors.accent }]}>
-                    本月微調
-                  </Text>
-                </View>
-              ) : null}
+                  {formatMoney(item.limit, currency)}
+                </Text>
+                <Text style={[styles.fintechTileSub, { color: colors.textMuted }]}>
+                  點擊調整
+                </Text>
+              </SpringPressable>
+            </View>
+          </View>
+        ) : (
+          <View style={styles.expandedSection}>
+            <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
+            <View style={styles.boxesRow}>
+              <View
+                style={[
+                  styles.statBox,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderColor: colors.border,
+                    borderRadius: isChiikawa ? radius.sm : 6,
+                  },
+                ]}
+              >
+                <Text style={[styles.statLabel, { color: colors.textMuted }]}>
+                  實支 / 上限
+                </Text>
+                <Text
+                  style={[styles.statValue, { color: colors.text }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
+                  {formatMoney(item.spent, currency)} / {formatMoney(item.limit, currency)}
+                </Text>
+              </View>
+
+              <View
+                style={[
+                  styles.statBox,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderColor: colors.border,
+                    borderRadius: isChiikawa ? radius.sm : 6,
+                  },
+                ]}
+              >
+                <Text style={[styles.statLabel, { color: colors.textMuted }]}>
+                  日均可用
+                </Text>
+                <Text
+                  style={[
+                    styles.statValue,
+                    { color: isOver ? colors.expense : colors.income },
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
+                  {pace.isPastMonth
+                    ? '已結束'
+                    : `${formatMoney(item.dailySafeSpend, currency)}/日`}
+                </Text>
+              </View>
             </View>
 
-            <SpringPressable
-              onPress={(event: GestureResponderEvent) => {
-                event?.stopPropagation?.();
-                onEdit();
-              }}
-              pressedScale={0.95}
-              haptic="selection"
-              accessibilityRole="button"
-              accessibilityLabel={`編輯 ${item.category} 預算額度`}
-              style={[
-                styles.editBtn,
-                {
-                  backgroundColor: colors.primaryBg,
-                  borderColor: `${colors.primary}66`,
-                  borderRadius: isChiikawa ? 999 : 6,
-                },
-              ]}
-            >
-              <Pencil size={12} color={colors.primary} strokeWidth={2.2} />
-              <Text style={[styles.editBtnText, { color: colors.primary }]}>
-                編輯額度
-              </Text>
-            </SpringPressable>
+            <View style={styles.expandedFooter}>
+              <View style={styles.pillsWrap}>
+                {paceBadge ? (
+                  <View
+                    style={[
+                      styles.microPill,
+                      {
+                        backgroundColor: paceBadge.bg,
+                        borderColor: `${paceBadge.color}50`,
+                        borderRadius: isChiikawa ? 999 : 5,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.microPillText, { color: paceBadge.color }]}>
+                      {paceBadge.label}
+                    </Text>
+                  </View>
+                ) : null}
+
+                {item.isOverride ? (
+                  <View
+                    style={[
+                      styles.microPill,
+                      {
+                        backgroundColor: colors.accentBg,
+                        borderColor: `${colors.accent}55`,
+                        borderRadius: isChiikawa ? 999 : 5,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.microPillText, { color: colors.accent }]}>
+                      本月微調
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+
+              <SpringPressable
+                onPress={(event: GestureResponderEvent) => {
+                  event?.stopPropagation?.();
+                  onEdit();
+                }}
+                pressedScale={0.95}
+                haptic="selection"
+                accessibilityRole="button"
+                accessibilityLabel={`編輯 ${item.category} 預算額度`}
+                style={[
+                  styles.editBtn,
+                  {
+                    backgroundColor: colors.primaryBg,
+                    borderColor: `${colors.primary}66`,
+                    borderRadius: isChiikawa ? 999 : 6,
+                  },
+                ]}
+              >
+                <Pencil size={12} color={colors.primary} strokeWidth={2.2} />
+                <Text style={[styles.editBtnText, { color: colors.primary }]}>
+                  編輯額度
+                </Text>
+              </SpringPressable>
+            </View>
           </View>
-        </View>
+        )
       ) : null}
     </Pressable>
   );
@@ -432,6 +606,57 @@ const styles = StyleSheet.create({
   boxesRow: {
     flexDirection: 'row',
     gap: 8,
+  },
+  sansFont: {
+    fontFamily: undefined,
+  },
+  fintechSummaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  fintechSummaryText: {
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  fintechPillsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  fintechMetricTile: {
+    flex: 1,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    gap: 2,
+    minWidth: 0,
+  },
+  fintechEditTile: {
+    justifyContent: 'space-between',
+  },
+  fintechEditLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  fintechTileLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  fintechTileValue: {
+    fontSize: 13,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    marginTop: 1,
+  },
+  fintechTileSub: {
+    fontSize: 10,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
   },
   statBox: {
     flex: 1,

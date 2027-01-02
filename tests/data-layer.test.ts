@@ -239,8 +239,8 @@ describe('AI Chat History Persistence & Sanitization', () => {
 
 describe('Store AI Chat Debounce & clearAiChat Race Safety', () => {
   let storage: ReturnType<typeof installMockLocalStorage>;
-  const origSaveAiChatHistory = ApiService.saveAiChatHistory.bind(ApiService);
-  const origClearAiChatHistory = ApiService.clearAiChatHistory.bind(ApiService);
+  const origSaveAiChatChannel = ApiService.saveAiChatChannel.bind(ApiService);
+  const origClearAiChatChannel = ApiService.clearAiChatChannel.bind(ApiService);
 
   beforeEach(async () => {
     storage = installMockLocalStorage();
@@ -251,8 +251,8 @@ describe('Store AI Chat Debounce & clearAiChat Race Safety', () => {
   });
 
   afterEach(async () => {
-    (ApiService as any).saveAiChatHistory = origSaveAiChatHistory;
-    (ApiService as any).clearAiChatHistory = origClearAiChatHistory;
+    (ApiService as any).saveAiChatChannel = origSaveAiChatChannel;
+    (ApiService as any).clearAiChatChannel = origClearAiChatChannel;
     await useLedgerStore.getState().clearAiChat();
     storage.clear();
     ApiService.clearCache();
@@ -261,9 +261,9 @@ describe('Store AI Chat Debounce & clearAiChat Race Safety', () => {
 
   it('updates state immediately, supports updater functions, and coalesces rapid writes via ~400ms debounce', async () => {
     let saveCalls = 0;
-    (ApiService as any).saveAiChatHistory = async (msgs: AiChatMessage[]) => {
+    (ApiService as any).saveAiChatChannel = async (channelId: string, msgs: AiChatMessage[]) => {
       saveCalls += 1;
-      return origSaveAiChatHistory(msgs);
+      return origSaveAiChatChannel(channelId, msgs);
     };
 
     const msg1: AiChatMessage = {
@@ -308,9 +308,9 @@ describe('Store AI Chat Debounce & clearAiChat Race Safety', () => {
     // Part 1: cancel before debounce fires
     await ApiService.saveAiChatHistory([{ id: 'old', role: 'user', text: '舊訊息' }]);
     let saveCalls = 0;
-    (ApiService as any).saveAiChatHistory = async (msgs: AiChatMessage[]) => {
+    (ApiService as any).saveAiChatChannel = async (channelId: string, msgs: AiChatMessage[]) => {
       saveCalls += 1;
-      return origSaveAiChatHistory(msgs);
+      return origSaveAiChatChannel(channelId, msgs);
     };
 
     useLedgerStore.getState().setAiChatMessages([{ id: 'pending', role: 'user', text: '待寫入' }]);
@@ -328,12 +328,12 @@ describe('Store AI Chat Debounce & clearAiChat Race Safety', () => {
     // Part 2: clearAiChat invoked while a debounced save is already in-flight
     const slowSaveGate: { release: (() => void) | null } = { release: null };
     let slowSaveStarted = false;
-    (ApiService as any).saveAiChatHistory = async (msgs: AiChatMessage[]) => {
+    (ApiService as any).saveAiChatChannel = async (channelId: string, msgs: AiChatMessage[]) => {
       slowSaveStarted = true;
       await new Promise<void>((resolve) => {
         slowSaveGate.release = resolve;
       });
-      return origSaveAiChatHistory(msgs);
+      return origSaveAiChatChannel(channelId, msgs);
     };
 
     useLedgerStore.getState().setAiChatMessages([{ id: 'inflight', role: 'user', text: '競態測試' }]);
@@ -355,7 +355,7 @@ describe('Cold-Start Exchange Rate SWR, Chat Restore & refreshAll Resilience', (
   let storage: ReturnType<typeof installMockLocalStorage>;
   const originalFetch = globalThis.fetch;
   const origGetExchangeRates = ApiService.getExchangeRates.bind(ApiService);
-  const origGetAiChatHistory = ApiService.getAiChatHistory.bind(ApiService);
+  const origGetAiChatChannels = ApiService.getAiChatChannels.bind(ApiService);
   const origGetSheetData = ApiService.getSheetData.bind(ApiService);
 
   beforeEach(async () => {
@@ -369,7 +369,7 @@ describe('Cold-Start Exchange Rate SWR, Chat Restore & refreshAll Resilience', (
   afterEach(async () => {
     globalThis.fetch = originalFetch;
     (ApiService as any).getExchangeRates = origGetExchangeRates;
-    (ApiService as any).getAiChatHistory = origGetAiChatHistory;
+    (ApiService as any).getAiChatChannels = origGetAiChatChannels;
     (ApiService as any).getSheetData = origGetSheetData;
     await useLedgerStore.getState().clearAiChat();
     storage.clear();
@@ -449,7 +449,7 @@ describe('Cold-Start Exchange Rate SWR, Chat Restore & refreshAll Resilience', (
   });
 
   it('initialize tolerates AI chat restore failure and background FX rejection while using DEFAULT_EXCHANGE_RATES when no cache exists', async () => {
-    (ApiService as any).getAiChatHistory = async () => {
+    (ApiService as any).getAiChatChannels = async () => {
       throw new Error('corrupted sqlite settings table');
     };
     (ApiService as any).getExchangeRates = async () => {

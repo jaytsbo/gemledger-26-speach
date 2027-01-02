@@ -10,6 +10,7 @@ import { normalizeTags } from '../utils/reimbursement';
 export interface FallbackFailureInfo {
   code?: GeminiFailureCode;
   detail?: string;
+  forcedProjectId?: string | null;
 }
 
 const EMPTY_INPUT_REPLY_MAP: Record<GeminiFailureCode, string> = {
@@ -372,10 +373,13 @@ export function fallbackParseTransaction(
     };
   }
 
-  // 0. 擷取 #標籤 與專案名稱
+  // 0. 擷取 #標籤；專案歸屬改由頻道強制鎖定（不再自動猜測）
   const { tags, strippedMsg } = extractTagsFromMessage(msg);
   const msgWithoutTags = strippedMsg.replace(/\s+/g, ' ').trim() || msg;
-  const projectId = matchProjectFromMessage(msg, tags, settings);
+  const projectId =
+    typeof failureInfo?.forcedProjectId === 'string' && failureInfo.forcedProjectId.trim()
+      ? failureInfo.forcedProjectId.trim()
+      : undefined;
 
   // 1 & 2. 解析金額數值並判斷正負號（防範 -0）
   const isIncome = INCOME_KEYWORDS.some((kw) => msgWithoutTags.includes(kw));

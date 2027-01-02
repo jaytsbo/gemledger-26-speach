@@ -543,7 +543,7 @@ describe('Gemini Direct Speed Optimization & Adaptive Downgrade', () => {
     assert.equal(res.fallbackReason, 'BAD_REQUEST_400');
   });
 
-  it('uses lite schema when no projects exist, and attaches only projectId when active projects exist', async () => {
+  it('always uses 8-field lite schema without 專案清單, leaving projectId empty in general channel and locking it in project channel', async () => {
     const settingsWithProject = {
       ...DEFAULT_SETTINGS,
       projects: [{ id: 'proj_jp', name: '日本行', color: '#047857' }],
@@ -582,7 +582,7 @@ describe('Gemini Direct Speed Optimization & Adaptive Downgrade', () => {
     assert.deepEqual(noProjBody.generationConfig.responseSchema, BOOKKEEPER_LITE_RESPONSE_SCHEMA);
     assert.equal(noProjBody.systemInstruction.parts[0].text.includes('專案清單:'), false);
 
-    // 2. Active project -> 9-field lite+project schema (no tags/splitGroupKey/reimbursementStatus), AI projectId preserved
+    // 2. Active project exists, but general channel -> STILL 8-field lite schema, NO 專案清單, NO auto projectId
     globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
       capturedBody = String(init?.body ?? '');
       return makeGeminiOkResponse('已記下代墊', [
@@ -600,9 +600,9 @@ describe('Gemini Direct Speed Optimization & Adaptive Downgrade', () => {
       ]);
     }) as typeof fetch;
 
-    const res = await callGeminiDirectWithKey(
+    const generalRes = await callGeminiDirectWithKey(
       'AIzaExtKey',
-      '東京幫朋友代墊 500 飯錢 #聚餐',
+      '日本行 幫朋友代墊 500 飯錢 #聚餐',
       null,
       null,
       settingsWithProject,
@@ -613,18 +613,18 @@ describe('Gemini Direct Speed Optimization & Adaptive Downgrade', () => {
     );
 
     const parsedBody = JSON.parse(capturedBody);
-    assert.deepEqual(parsedBody.generationConfig.responseSchema, BOOKKEEPER_LITE_WITH_PROJECT_SCHEMA);
+    assert.deepEqual(parsedBody.generationConfig.responseSchema, BOOKKEEPER_LITE_RESPONSE_SCHEMA);
     const sysPrompt: string = parsedBody.systemInstruction.parts[0].text;
     assert.equal(sysPrompt.includes('splitGroupKey'), false);
-    assert.equal(sysPrompt.includes('專案清單:'), true);
+    assert.equal(sysPrompt.includes('專案清單:'), false);
 
-    assert.equal(res.parsedTransactions[0].category, '可報銷/代墊費用');
-    assert.equal(res.parsedTransactions[0].reimbursementStatus, 'pending');
-    assert.deepEqual(res.parsedTransactions[0].tags, ['聚餐']);
-    assert.equal(res.parsedTransactions[0].projectId, 'proj_jp');
-    assert.equal(res.attemptCount, 1);
+    assert.equal(generalRes.parsedTransactions[0].category, '可報銷/代墊費用');
+    assert.equal(generalRes.parsedTransactions[0].reimbursementStatus, 'pending');
+    assert.deepEqual(generalRes.parsedTransactions[0].tags, ['聚餐']);
+    assert.equal(generalRes.parsedTransactions[0].projectId, undefined);
+    assert.equal(generalRes.attemptCount, 1);
 
-    // 3. Split inputs with active project still use lite+project (no 12-field bloat), keeping reimbursement normalization
+    // 3. Split inputs with forcedProjectId -> STILL 8-field lite schema, deterministically stamps projectId on every draft
     globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
       capturedBody = String(init?.body ?? '');
       return makeGeminiOkResponse('已記下分帳', [
@@ -661,13 +661,16 @@ describe('Gemini Direct Speed Optimization & Adaptive Downgrade', () => {
       '2026-11-20',
       '12:00',
       MODELS_CASCADE,
-      { retryDelayMs: 0 },
+      { retryDelayMs: 0, forcedProjectId: 'proj_jp' },
     );
     const splitBody = JSON.parse(capturedBody);
-    assert.deepEqual(splitBody.generationConfig.responseSchema, BOOKKEEPER_LITE_WITH_PROJECT_SCHEMA);
+    assert.deepEqual(splitBody.generationConfig.responseSchema, BOOKKEEPER_LITE_RESPONSE_SCHEMA);
+    assert.equal(splitBody.systemInstruction.parts[0].text.includes('專案清單:'), false);
     assert.equal(splitRes.parsedTransactions[0].category, '食');
+    assert.equal(splitRes.parsedTransactions[0].projectId, 'proj_jp');
     assert.equal(splitRes.parsedTransactions[1].category, '可報銷/代墊費用');
     assert.equal(splitRes.parsedTransactions[1].reimbursementStatus, 'pending');
+    assert.equal(splitRes.parsedTransactions[1].projectId, 'proj_jp');
     assert.ok(splitRes.parsedTransactions[0].splitGroupId);
     assert.equal(
       splitRes.parsedTransactions[0].splitGroupId,

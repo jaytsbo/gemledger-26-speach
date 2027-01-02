@@ -15,7 +15,7 @@ import {
   View,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { ArrowRight, RefreshCw } from 'lucide-react-native';
+import { ArrowRight, RefreshCw, ShieldCheck, Wallet } from 'lucide-react-native';
 import Svg, {
   Circle,
   Defs,
@@ -33,7 +33,7 @@ import { useScreenActive } from '@/hooks/useScreenActive';
 import { useLedgerStore } from '@/store/useLedgerStore';
 import { HUD_RETICLE_SIZE } from '@/theme/colors';
 import { useAppTheme } from '@/theme/ThemeContext';
-import { KPIStats } from '@/types/ledger';
+import { CurrencyCode, KPIStats } from '@/types/ledger';
 import { isMascotVisible } from '@/utils/chiikawaCompanion';
 import { formatMoney } from '@/utils/currency';
 import { SafeToSpendView } from '@/utils/safeToSpend';
@@ -51,6 +51,8 @@ interface HeroPagerProps {
   page1: React.ReactNode;
   variant: 'fintech' | 'chiikawa' | 'cyberpunk';
   reduceMotion?: boolean;
+  requestedPage?: { page: HeroPageIndex; seq: number } | null;
+  onActivePageChange?: (page: HeroPageIndex) => void;
 }
 
 function useReduceMotion(): boolean {
@@ -80,12 +82,24 @@ function HeroPageSwitcherAndScroll({
   page1,
   variant,
   reduceMotion = false,
+  requestedPage = null,
+  onActivePageChange,
 }: HeroPagerProps) {
   const { colors, isDark } = useAppTheme();
   const scrollRef = useRef<ScrollView | null>(null);
   const [activePage, setActivePage] = useState<HeroPageIndex>(0);
   const [pageWidth, setPageWidth] = useState(0);
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastRequestedSeqRef = useRef<number | null>(null);
+  const onActivePageChangeRef = useRef(onActivePageChange);
+
+  useEffect(() => {
+    onActivePageChangeRef.current = onActivePageChange;
+  }, [onActivePageChange]);
+
+  useEffect(() => {
+    onActivePageChangeRef.current?.(activePage);
+  }, [activePage]);
 
   useEffect(() => {
     return () => {
@@ -119,6 +133,18 @@ function HeroPageSwitcherAndScroll({
       });
     }
   };
+
+  useEffect(() => {
+    if (!requestedPage || requestedPage.seq === lastRequestedSeqRef.current) return;
+    lastRequestedSeqRef.current = requestedPage.seq;
+    setActivePage(requestedPage.page);
+    if (pageWidth > 0 && scrollRef.current) {
+      scrollRef.current.scrollTo({
+        x: requestedPage.page * pageWidth,
+        animated: !reduceMotion,
+      });
+    }
+  }, [requestedPage, pageWidth, reduceMotion]);
 
   const syncPageFromOffset = (offsetX: number) => {
     if (pageWidth <= 0) return;
@@ -160,21 +186,21 @@ function HeroPageSwitcherAndScroll({
       ? isDark
         ? 'rgba(255, 210, 160, 0.14)'
         : 'rgba(255, 253, 248, 0.34)'
-      : 'rgba(255, 255, 255, 0.12)';
+      : 'rgba(255, 255, 255, 0.09)';
   const trackBorder = isCyber
     ? 'rgba(0, 240, 255, 0.28)'
     : isChii
       ? isDark
         ? 'rgba(255, 210, 160, 0.26)'
         : 'rgba(255, 255, 255, 0.48)'
-      : 'rgba(255, 255, 255, 0.18)';
+      : 'rgba(255, 255, 255, 0.14)';
   const activePillBg = isCyber
     ? 'rgba(0, 240, 255, 0.24)'
     : isChii
       ? isDark
         ? 'rgba(255, 248, 238, 0.90)'
         : 'rgba(255, 253, 248, 0.92)'
-      : 'rgba(255, 255, 255, 0.24)';
+      : 'rgba(255, 255, 255, 0.18)';
   const activeTextColor = isCyber
     ? '#00F0FF'
     : isChii
@@ -626,6 +652,206 @@ export function NetWorthHeroCard({
   );
 }
 
+function useHeroSafeStripPager(
+  safeToSpend?: SafeToSpendView,
+  onPressSetupBudget?: () => void,
+) {
+  const [activePage, setActivePage] = useState<HeroPageIndex>(0);
+  const [requestedPage, setRequestedPage] = useState<{
+    page: HeroPageIndex;
+    seq: number;
+  } | null>(null);
+  const requestSeqRef = useRef(0);
+
+  const handlePressSafeStrip = () => {
+    if (Platform.OS !== 'web') {
+      Haptics.selectionAsync().catch(() => {});
+    }
+    if (!safeToSpend?.hasBudget) {
+      console.log('[NetWorthHeroCard/safeStripSetup] Navigate - /(tabs)/budget');
+      onPressSetupBudget?.();
+      return;
+    }
+    if (activePage === 0) {
+      requestSeqRef.current += 1;
+      console.log(
+        `[NetWorthHeroCard/safeStrip] SwitchPage - Target:1, Daily:${safeToSpend.dailyAllowance}`,
+      );
+      setRequestedPage({ page: 1, seq: requestSeqRef.current });
+      return;
+    }
+    if (onPressSetupBudget) {
+      console.log('[NetWorthHeroCard/safeStrip] Navigate - /(tabs)/budget');
+      onPressSetupBudget();
+    }
+  };
+
+  return { activePage, setActivePage, requestedPage, handlePressSafeStrip };
+}
+
+interface HeroWalletSafeLipProps {
+  safeToSpend?: SafeToSpendView;
+  baseCurrency: CurrencyCode;
+  activePage: HeroPageIndex;
+  variant: 'fintech' | 'chiikawa' | 'cyberpunk';
+  onPress: () => void;
+  hasSetupAction: boolean;
+}
+
+function HeroWalletSafeLip({
+  safeToSpend,
+  baseCurrency,
+  activePage,
+  variant,
+  onPress,
+  hasSetupAction,
+}: HeroWalletSafeLipProps) {
+  const { colors, isDark, radius } = useAppTheme();
+  const isCyber = variant === 'cyberpunk';
+  const hasBudget = Boolean(safeToSpend?.hasBudget);
+  const isOver = Boolean(
+    safeToSpend && (safeToSpend.status === 'over' || safeToSpend.remainingBudget < 0),
+  );
+  const isWarning = Boolean(safeToSpend && !isOver && safeToSpend.status === 'warning');
+  const stripIconColor = isOver
+    ? colors.expense
+    : isWarning
+      ? colors.warning
+      : isCyber
+        ? '#00F0FF'
+        : colors.primary;
+  const stripCurrency = safeToSpend?.currency ?? baseCurrency;
+  const stripInteractive = hasBudget ? activePage === 0 || hasSetupAction : hasSetupAction;
+  const activeDotColor = isCyber ? '#00F0FF' : colors.primary;
+  const inactiveDotColor = isCyber
+    ? 'rgba(0, 240, 255, 0.28)'
+    : isDark
+      ? 'rgba(148,163,184,0.35)'
+      : '#CBD5E1';
+  const lipBg = isCyber
+    ? isDark
+      ? 'rgba(4, 15, 32, 0.72)'
+      : colors.surface
+    : colors.card;
+  const accentColor = isCyber ? '#00F0FF' : colors.primary;
+
+  const pageDotsNode = (
+    <View style={styles.walletDotsRow} accessibilityElementsHidden>
+      <View
+        style={[
+          styles.walletDot,
+          activePage === 0
+            ? [styles.walletDotActive, { backgroundColor: activeDotColor }]
+            : { backgroundColor: inactiveDotColor },
+        ]}
+      />
+      <View
+        style={[
+          styles.walletDot,
+          activePage === 1
+            ? [styles.walletDotActive, { backgroundColor: activeDotColor }]
+            : { backgroundColor: inactiveDotColor },
+        ]}
+      />
+    </View>
+  );
+
+  const safeStripContent =
+    hasBudget && safeToSpend ? (
+      <View style={styles.fintechSafeStripRow}>
+        <View style={styles.fintechSafeStripLeft}>
+          <ShieldCheck size={16} color={stripIconColor} strokeWidth={2} />
+          <Text
+            style={[
+              styles.fintechWalletLipText,
+              isCyber && styles.cyberMonoText,
+              {
+                color: isOver ? colors.expense : isCyber ? '#E0F2FE' : colors.text,
+              },
+            ]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {isOver
+              ? `本月已超支 ${formatMoney(Math.abs(safeToSpend.remainingBudget), stripCurrency)}`
+              : `今日可花 ${formatMoney(safeToSpend.dailyAllowance, stripCurrency)} · 剩 ${safeToSpend.daysRemaining} 天`}
+          </Text>
+        </View>
+        {pageDotsNode}
+      </View>
+    ) : (
+      <View style={styles.fintechSafeStripRow}>
+        <View style={styles.fintechSafeStripLeft}>
+          <Wallet
+            size={15}
+            color={isCyber ? 'rgba(186, 230, 253, 0.72)' : colors.textMuted}
+            strokeWidth={1.9}
+          />
+          <Text
+            style={[
+              styles.fintechWalletLipHint,
+              isCyber && styles.cyberMonoText,
+              {
+                color: isCyber ? 'rgba(186, 230, 253, 0.78)' : colors.textSecondary,
+              },
+            ]}
+            numberOfLines={1}
+          >
+            尚未設定本月預算 · 啟用今日可花
+          </Text>
+        </View>
+        {hasSetupAction ? (
+          <View style={styles.fintechSafeStripRight}>
+            <Text
+              style={[
+                styles.fintechWalletSetupText,
+                isCyber && styles.cyberMonoText,
+                { color: accentColor },
+              ]}
+            >
+              設定
+            </Text>
+            <ArrowRight size={13} color={accentColor} />
+          </View>
+        ) : (
+          pageDotsNode
+        )}
+      </View>
+    );
+
+  const lipBaseStyle = [
+    styles.fintechWalletLip,
+    {
+      backgroundColor: lipBg,
+      borderBottomLeftRadius: radius.card,
+      borderBottomRightRadius: radius.card,
+    },
+    isCyber && {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: 'rgba(0, 240, 255, 0.24)',
+    },
+  ];
+
+  if (stripInteractive) {
+    return (
+      <Pressable
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={
+          hasBudget && safeToSpend
+            ? `今日可花 ${formatMoney(safeToSpend.dailyAllowance, stripCurrency)}，剩餘 ${safeToSpend.daysRemaining} 天`
+            : '尚未設定本月預算，前往設定'
+        }
+        style={({ pressed }) => [...lipBaseStyle, pressed && { opacity: 0.78 }]}
+      >
+        {safeStripContent}
+      </Pressable>
+    );
+  }
+
+  return <View style={lipBaseStyle}>{safeStripContent}</View>;
+}
+
 function FintechNetWorthHeroCard({
   stats,
   safeToSpend,
@@ -636,6 +862,8 @@ function FintechNetWorthHeroCard({
   const isSyncingFX = useLedgerStore((s) => s.isSyncingFX);
   const syncExchangeRates = useLedgerStore((s) => s.syncExchangeRates);
   const reduceMotion = useReduceMotion();
+  const { activePage, setActivePage, requestedPage, handlePressSafeStrip } =
+    useHeroSafeStripPager(safeToSpend, onPressSetupBudget);
 
   const handleSyncFX = async () => {
     if (isSyncingFX) return;
@@ -674,7 +902,7 @@ function FintechNetWorthHeroCard({
           {isSyncingFX ? (
             <ActivityIndicator size="small" color={colors.heroText} />
           ) : (
-            <RefreshCw size={11} color={colors.heroText} />
+            <RefreshCw size={11} color="#34D399" />
           )}
           <Text style={[styles.fintechFxButtonText, { color: colors.heroText }]}>
             {isSyncingFX ? '同步中' : '即時匯率'}
@@ -682,7 +910,7 @@ function FintechNetWorthHeroCard({
         </Pressable>
       </View>
 
-      <View style={styles.netWorthBlock}>
+      <View style={styles.fintechNetWorthBlock}>
         <AnimatedMoneyText
           value={stats.netWorth}
           currency={baseCurrency}
@@ -694,14 +922,27 @@ function FintechNetWorthHeroCard({
         />
       </View>
 
-      <View style={styles.fintechSummaryRow}>
-        <Text
-          style={[styles.fintechSummaryText, { color: colors.heroSubText }]}
-          numberOfLines={1}
-          adjustsFontSizeToFit
-        >
-          收入 +{incomeText}  ·  支出 -{expenseText}
-        </Text>
+      <View style={styles.fintechSummaryGrid}>
+        <View style={styles.fintechFlowCol}>
+          <Text style={styles.fintechFlowLabel}>本月收入</Text>
+          <Text
+            style={[styles.fintechFlowValue, styles.fintechIncomeValue]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            +{incomeText}
+          </Text>
+        </View>
+        <View style={styles.fintechFlowCol}>
+          <Text style={styles.fintechFlowLabel}>本月支出</Text>
+          <Text
+            style={[styles.fintechFlowValue, styles.fintechExpenseValue]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            -{expenseText}
+          </Text>
+        </View>
       </View>
     </View>
   );
@@ -718,35 +959,63 @@ function FintechNetWorthHeroCard({
   return (
     <View
       style={[
-        styles.fintechCardContainer,
+        styles.fintechWalletOuter,
         {
+          backgroundColor: colors.card,
           borderRadius: radius.card,
           borderWidth,
-          borderColor: isDark ? colors.cardBorder : 'rgba(15, 23, 42, 0.12)',
+          borderColor: colors.cardBorder,
           shadowColor: colors.shadow,
-          shadowOpacity: isDark ? 0.28 : 0.12,
+          shadowOpacity: isDark ? 0.28 : 0.08,
         },
       ]}
     >
-      <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        <Svg width="100%" height="100%" preserveAspectRatio="none">
-          <Defs>
-            <LinearGradient id="fintechHeroGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <Stop offset="0%" stopColor={colors.heroGradientStart} stopOpacity="1" />
-              <Stop offset="55%" stopColor={colors.heroGradientMid} stopOpacity="1" />
-              <Stop offset="100%" stopColor={colors.heroGradientEnd} stopOpacity="1" />
-            </LinearGradient>
-          </Defs>
-          <Rect x="0" y="0" width="100%" height="100%" fill="url(#fintechHeroGrad)" />
-          <Circle cx="94%" cy="12%" r="96" fill="rgba(255, 255, 255, 0.04)" />
-        </Svg>
+      {/* Upper Dark Gradient Pass Card */}
+      <View
+        style={[
+          styles.fintechPassCard,
+          { borderRadius: radius.card },
+        ]}
+      >
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          <Svg width="100%" height="100%" preserveAspectRatio="none">
+            <Defs>
+              <LinearGradient id="fintechHeroGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <Stop offset="0%" stopColor={colors.heroGradientStart} stopOpacity="1" />
+                <Stop offset="52%" stopColor={colors.heroGradientMid} stopOpacity="1" />
+                <Stop offset="100%" stopColor={colors.heroGradientEnd} stopOpacity="1" />
+              </LinearGradient>
+              <RadialGradient id="fintechEmeraldGlow" cx="92%" cy="88%" r="58%">
+                <Stop offset="0%" stopColor="#10B981" stopOpacity="0.16" />
+                <Stop offset="100%" stopColor="#10B981" stopOpacity="0" />
+              </RadialGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100%" height="100%" fill="url(#fintechHeroGrad)" />
+            <Rect x="0" y="0" width="100%" height="100%" fill="url(#fintechEmeraldGlow)" />
+            <Circle cx="94%" cy="10%" r="88" fill="rgba(255, 255, 255, 0.03)" />
+          </Svg>
+        </View>
+
+        <View style={styles.fintechCardInner}>
+          <HeroPageSwitcherAndScroll
+            page0={page0}
+            page1={page1}
+            variant="fintech"
+            reduceMotion={reduceMotion}
+            requestedPage={requestedPage}
+            onActivePageChange={setActivePage}
+          />
+        </View>
       </View>
 
-      <HeroPageSwitcherAndScroll
-        page0={page0}
-        page1={page1}
+      {/* Layered Bottom Lip (Apple Wallet Stack Depth) */}
+      <HeroWalletSafeLip
+        safeToSpend={safeToSpend}
+        baseCurrency={baseCurrency}
+        activePage={activePage}
         variant="fintech"
-        reduceMotion={reduceMotion}
+        onPress={handlePressSafeStrip}
+        hasSetupAction={Boolean(onPressSetupBudget)}
       />
     </View>
   );
@@ -763,6 +1032,8 @@ function ChiikawaNetWorthHeroCard({
   const syncExchangeRates = useLedgerStore((s) => s.syncExchangeRates);
   const companion = useLedgerStore((s) => s.settings.chiikawaCompanion);
   const reduceMotion = useReduceMotion();
+  const { activePage, setActivePage, requestedPage, handlePressSafeStrip } =
+    useHeroSafeStripPager(safeToSpend, onPressSetupBudget);
 
   const showMascot = isMascotVisible(companion?.character);
   const circleFill = isDark ? 'rgba(255, 210, 160, 0.08)' : 'rgba(255, 255, 255, 0.14)';
@@ -874,38 +1145,55 @@ function ChiikawaNetWorthHeroCard({
   return (
     <View
       style={[
-        styles.chiikawaCardContainer,
+        styles.chiikawaWalletOuter,
         {
+          backgroundColor: colors.card,
           borderRadius: radius.card,
           borderWidth,
+          borderColor: colors.cardBorder,
           shadowColor: colors.shadow,
-          shadowOpacity: isDark ? 0.38 : 0.18,
-          borderColor: isDark
-            ? 'rgba(255, 210, 160, 0.22)'
-            : 'rgba(255, 255, 255, 0.45)',
+          shadowOpacity: isDark ? 0.38 : 0.16,
         },
       ]}
     >
-      <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        <Svg width="100%" height="100%" preserveAspectRatio="none">
-          <Defs>
-            <LinearGradient id="chiikawaHeroGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <Stop offset="0%" stopColor={colors.heroGradientStart} stopOpacity="1" />
-              <Stop offset="52%" stopColor={colors.heroGradientMid} stopOpacity="1" />
-              <Stop offset="100%" stopColor={colors.heroGradientEnd} stopOpacity="1" />
-            </LinearGradient>
-          </Defs>
-          <Rect x="0" y="0" width="100%" height="100%" fill="url(#chiikawaHeroGrad)" />
-          <Circle cx="92%" cy="10%" r="86" fill={circleFill} />
-          <Circle cx="6%" cy="96%" r="72" fill={circleFill} />
-        </Svg>
+      <View
+        style={[
+          styles.chiikawaCardContainer,
+          { borderRadius: radius.card },
+        ]}
+      >
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          <Svg width="100%" height="100%" preserveAspectRatio="none">
+            <Defs>
+              <LinearGradient id="chiikawaHeroGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <Stop offset="0%" stopColor={colors.heroGradientStart} stopOpacity="1" />
+                <Stop offset="52%" stopColor={colors.heroGradientMid} stopOpacity="1" />
+                <Stop offset="100%" stopColor={colors.heroGradientEnd} stopOpacity="1" />
+              </LinearGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100%" height="100%" fill="url(#chiikawaHeroGrad)" />
+            <Circle cx="92%" cy="10%" r="86" fill={circleFill} />
+            <Circle cx="6%" cy="96%" r="72" fill={circleFill} />
+          </Svg>
+        </View>
+
+        <HeroPageSwitcherAndScroll
+          page0={page0}
+          page1={page1}
+          variant="chiikawa"
+          reduceMotion={reduceMotion}
+          requestedPage={requestedPage}
+          onActivePageChange={setActivePage}
+        />
       </View>
 
-      <HeroPageSwitcherAndScroll
-        page0={page0}
-        page1={page1}
+      <HeroWalletSafeLip
+        safeToSpend={safeToSpend}
+        baseCurrency={baseCurrency}
+        activePage={activePage}
         variant="chiikawa"
-        reduceMotion={reduceMotion}
+        onPress={handlePressSafeStrip}
+        hasSetupAction={Boolean(onPressSetupBudget)}
       />
     </View>
   );
@@ -916,13 +1204,15 @@ function CyberpunkNetWorthHeroCard({
   safeToSpend,
   onPressSetupBudget,
 }: NetWorthHeroCardProps) {
-  const { colors, radius, borderWidth, showHudReticle } = useAppTheme();
+  const { colors, isDark, radius, borderWidth, showHudReticle } = useAppTheme();
   const baseCurrency = useLedgerStore((s) => s.baseCurrency);
   const isSyncingFX = useLedgerStore((s) => s.isSyncingFX);
   const syncExchangeRates = useLedgerStore((s) => s.syncExchangeRates);
 
   const isActive = useScreenActive();
   const reduceMotion = useReduceMotion();
+  const { activePage, setActivePage, requestedPage, handlePressSafeStrip } =
+    useHeroSafeStripPager(safeToSpend, onPressSetupBudget);
   const breatheAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -977,6 +1267,9 @@ function CyberpunkNetWorthHeroCard({
     }
   };
 
+  const incomeText = formatMoney(Math.abs(stats.realIncome), baseCurrency);
+  const expenseText = formatMoney(Math.abs(stats.realExpense), baseCurrency);
+
   const page0 = (
     <View>
       {/* Top Header Row: Net Worth Label & Live FX Sync */}
@@ -1014,6 +1307,31 @@ function CyberpunkNetWorthHeroCard({
           adjustsFontSizeToFit
         />
       </View>
+
+      {/* Income / Expense HUD Strip */}
+      <View style={styles.cyberSummaryGrid}>
+        <View style={styles.cyberFlowCol}>
+          <Text style={styles.cyberFlowLabel}>收入</Text>
+          <Text
+            style={[styles.cyberFlowValue, styles.cyberIncomeValue]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            +{incomeText}
+          </Text>
+        </View>
+        <View style={styles.cyberFlowDivider} />
+        <View style={styles.cyberFlowCol}>
+          <Text style={styles.cyberFlowLabel}>支出</Text>
+          <Text
+            style={[styles.cyberFlowValue, styles.cyberExpenseValue]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            -{expenseText}
+          </Text>
+        </View>
+      </View>
     </View>
   );
 
@@ -1029,105 +1347,119 @@ function CyberpunkNetWorthHeroCard({
   return (
     <View
       style={[
-        styles.cardContainer,
+        styles.cyberWalletOuter,
         {
+          backgroundColor: isDark ? 'rgba(5, 16, 34, 0.72)' : colors.card,
           borderRadius: radius.card,
           borderWidth,
           shadowColor: '#00F0FF',
         },
       ]}
     >
-      {/* Neural AI HUD 3-Stop Gradient + Tactical Grid */}
-      <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        <Svg width="100%" height="100%" preserveAspectRatio="none">
-          <Defs>
-            <LinearGradient id="heroGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-              <Stop offset="0%" stopColor={colors.heroGradientStart} stopOpacity="0.66" />
-              <Stop offset="52%" stopColor={colors.heroGradientMid} stopOpacity="0.66" />
-              <Stop offset="100%" stopColor={colors.heroGradientEnd} stopOpacity="0.66" />
-            </LinearGradient>
-            <Pattern
-              id="hudGrid"
-              width="20"
-              height="20"
-              patternUnits="userSpaceOnUse"
-            >
-              <Line
-                x1="20"
-                y1="0"
-                x2="20"
-                y2="20"
-                stroke={colors.gridLine}
-                strokeWidth="1"
-              />
-              <Line
-                x1="0"
-                y1="20"
-                x2="20"
-                y2="20"
-                stroke={colors.gridLine}
-                strokeWidth="1"
-              />
-            </Pattern>
-          </Defs>
-          <Rect x="0" y="0" width="100%" height="100%" fill="url(#heroGrad)" />
-          <Rect x="0" y="0" width="100%" height="100%" fill="url(#hudGrid)" />
-        </Svg>
-      </View>
-
-      {/* Breathing Nebula Dual-Core Halo Overlay */}
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          {
-            opacity: haloOpacity,
-            transform: [{ scale: haloScale }],
-          },
-        ]}
-      >
-        <Svg width="100%" height="100%" preserveAspectRatio="none">
-          <Defs>
-            <RadialGradient id="cyanOrb" cx="50%" cy="50%" r="50%">
-              <Stop offset="0%" stopColor="#00F0FF" stopOpacity="0.34" />
-              <Stop offset="100%" stopColor="#00F0FF" stopOpacity="0" />
-            </RadialGradient>
-            <RadialGradient id="violetOrb" cx="50%" cy="50%" r="50%">
-              <Stop offset="0%" stopColor="#8B5CF6" stopOpacity="0.32" />
-              <Stop offset="100%" stopColor="#8B5CF6" stopOpacity="0" />
-            </RadialGradient>
-          </Defs>
-          <Circle cx="88%" cy="16%" r="135" fill="url(#cyanOrb)" />
-          <Circle cx="12%" cy="92%" r="120" fill="url(#violetOrb)" />
-        </Svg>
-      </Animated.View>
-
-      {/* Top Cyan-to-Violet Energy Accent Line */}
-      <Animated.View
-        pointerEvents="none"
-        style={[styles.topEnergyBar, { opacity: haloOpacity }]}
-      >
-        <Svg width="100%" height="2" preserveAspectRatio="none">
-          <Defs>
-            <LinearGradient id="heroTopAccent" x1="0%" y1="0%" x2="100%" y2="0%">
-              <Stop offset="0%" stopColor="#00F0FF" stopOpacity="0.95" />
-              <Stop offset="55%" stopColor="#8B5CF6" stopOpacity="0.85" />
-              <Stop offset="100%" stopColor="#00F0FF" stopOpacity="0.95" />
-            </LinearGradient>
-          </Defs>
-          <Rect x="0" y="0" width="100%" height="2" fill="url(#heroTopAccent)" />
-        </Svg>
-      </Animated.View>
-
       {showHudReticle ? (
         <HudReticle variant="primary" color="#00F0FF" size={HUD_RETICLE_SIZE} />
       ) : null}
 
-      <HeroPageSwitcherAndScroll
-        page0={page0}
-        page1={page1}
+      <View style={styles.cyberPassCard}>
+        {/* Neural AI HUD 3-Stop Gradient + Tactical Grid */}
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          <Svg width="100%" height="100%" preserveAspectRatio="none">
+            <Defs>
+              <LinearGradient id="heroGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <Stop offset="0%" stopColor={colors.heroGradientStart} stopOpacity="0.66" />
+                <Stop offset="52%" stopColor={colors.heroGradientMid} stopOpacity="0.66" />
+                <Stop offset="100%" stopColor={colors.heroGradientEnd} stopOpacity="0.66" />
+              </LinearGradient>
+              <Pattern
+                id="hudGrid"
+                width="20"
+                height="20"
+                patternUnits="userSpaceOnUse"
+              >
+                <Line
+                  x1="20"
+                  y1="0"
+                  x2="20"
+                  y2="20"
+                  stroke={colors.gridLine}
+                  strokeWidth="1"
+                />
+                <Line
+                  x1="0"
+                  y1="20"
+                  x2="20"
+                  y2="20"
+                  stroke={colors.gridLine}
+                  strokeWidth="1"
+                />
+              </Pattern>
+            </Defs>
+            <Rect x="0" y="0" width="100%" height="100%" fill="url(#heroGrad)" />
+            <Rect x="0" y="0" width="100%" height="100%" fill="url(#hudGrid)" />
+          </Svg>
+        </View>
+
+        {/* Breathing Nebula Dual-Core Halo Overlay */}
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              opacity: haloOpacity,
+              transform: [{ scale: haloScale }],
+            },
+          ]}
+        >
+          <Svg width="100%" height="100%" preserveAspectRatio="none">
+            <Defs>
+              <RadialGradient id="cyanOrb" cx="50%" cy="50%" r="50%">
+                <Stop offset="0%" stopColor="#00F0FF" stopOpacity="0.34" />
+                <Stop offset="100%" stopColor="#00F0FF" stopOpacity="0" />
+              </RadialGradient>
+              <RadialGradient id="violetOrb" cx="50%" cy="50%" r="50%">
+                <Stop offset="0%" stopColor="#8B5CF6" stopOpacity="0.32" />
+                <Stop offset="100%" stopColor="#8B5CF6" stopOpacity="0" />
+              </RadialGradient>
+            </Defs>
+            <Circle cx="88%" cy="16%" r="135" fill="url(#cyanOrb)" />
+            <Circle cx="12%" cy="92%" r="120" fill="url(#violetOrb)" />
+          </Svg>
+        </Animated.View>
+
+        {/* Top Cyan-to-Violet Energy Accent Line */}
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.topEnergyBar, { opacity: haloOpacity }]}
+        >
+          <Svg width="100%" height="2" preserveAspectRatio="none">
+            <Defs>
+              <LinearGradient id="heroTopAccent" x1="0%" y1="0%" x2="100%" y2="0%">
+                <Stop offset="0%" stopColor="#00F0FF" stopOpacity="0.95" />
+                <Stop offset="55%" stopColor="#8B5CF6" stopOpacity="0.85" />
+                <Stop offset="100%" stopColor="#00F0FF" stopOpacity="0.95" />
+              </LinearGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100%" height="2" fill="url(#heroTopAccent)" />
+          </Svg>
+        </Animated.View>
+
+        <HeroPageSwitcherAndScroll
+          page0={page0}
+          page1={page1}
+          variant="cyberpunk"
+          reduceMotion={reduceMotion}
+          requestedPage={requestedPage}
+          onActivePageChange={setActivePage}
+        />
+      </View>
+
+      <HeroWalletSafeLip
+        safeToSpend={safeToSpend}
+        baseCurrency={baseCurrency}
+        activePage={activePage}
         variant="cyberpunk"
-        reduceMotion={reduceMotion}
+        onPress={handlePressSafeStrip}
+        hasSetupAction={Boolean(onPressSetupBudget)}
       />
     </View>
   );
@@ -1274,14 +1606,73 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.2,
   },
-  fintechCardContainer: {
-    position: 'relative',
-    overflow: 'hidden',
-    paddingHorizontal: 20,
-    paddingVertical: 18,
+  fintechWalletOuter: {
     shadowOffset: { width: 0, height: 6 },
     shadowRadius: 14,
     elevation: 4,
+  },
+  fintechPassCard: {
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  fintechCardInner: {
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 16,
+  },
+  fintechSummaryGrid: {
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(255, 255, 255, 0.14)',
+    flexDirection: 'row',
+    gap: 16,
+  },
+  fintechFlowCol: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+  fintechWalletLip: {
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+  },
+  fintechWalletLipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+  },
+  fintechWalletLipHint: {
+    fontSize: 12,
+    fontWeight: '500',
+    flexShrink: 1,
+  },
+  fintechWalletSetupText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  walletDotsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexShrink: 0,
+  },
+  walletDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  walletDotActive: {
+    width: 14,
+    borderRadius: 3,
+  },
+  fintechCardContainer: {
+    position: 'relative',
+    overflow: 'hidden',
+    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 12,
+    elevation: 3,
   },
   fintechLabel: {
     fontSize: 12,
@@ -1296,33 +1687,139 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.22)',
+    borderColor: 'rgba(255, 255, 255, 0.18)',
   },
   fintechFxButtonText: {
     fontSize: 11,
     fontWeight: '600',
     letterSpacing: 0.2,
   },
+  fintechNetWorthBlock: {
+    marginTop: 8,
+  },
   fintechNetWorthValue: {
-    fontSize: 32,
+    fontSize: 34,
     fontWeight: '800',
-    letterSpacing: -0.6,
+    letterSpacing: -0.7,
     fontVariant: ['tabular-nums'],
   },
   fintechSummaryRow: {
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.12)',
+    marginTop: 12,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 12,
   },
-  fintechSummaryText: {
-    fontSize: 12,
+  fintechFlowItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  fintechFlowDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  fintechFlowLabel: {
+    fontSize: 11,
     fontWeight: '600',
+    color: 'rgba(248, 250, 252, 0.68)',
+  },
+  fintechFlowValue: {
+    fontSize: 15,
+    fontWeight: '700',
     fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+  },
+  fintechIncomeValue: {
+    color: '#34D399',
+  },
+  fintechExpenseValue: {
+    color: '#F8FAFC',
+  },
+  fintechFlowDivider: {
+    width: 1,
+    height: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  fintechSafeStrip: {
+    paddingHorizontal: 20,
+    paddingVertical: 11,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.10)',
+    backgroundColor: 'rgba(11, 15, 23, 0.24)',
+  },
+  fintechSafeStripPressed: {
+    backgroundColor: 'rgba(11, 15, 23, 0.36)',
+  },
+  fintechSafeStripRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  fintechSafeStripLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flex: 1,
+    minWidth: 0,
+  },
+  fintechSafeStatusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  fintechSafeStripLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: 'rgba(248, 250, 252, 0.72)',
+  },
+  fintechSafeStripAmount: {
+    fontSize: 12,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+  },
+  fintechSafeStripHint: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: 'rgba(248, 250, 252, 0.78)',
+    flexShrink: 1,
+  },
+  fintechSafeStripRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  fintechSafeDaysPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  fintechSafeDaysPillOver: {
+    backgroundColor: 'rgba(248, 113, 113, 0.20)',
+    borderColor: 'rgba(248, 113, 113, 0.38)',
+  },
+  fintechSafeDaysPillWarn: {
+    backgroundColor: 'rgba(251, 191, 36, 0.18)',
+    borderColor: 'rgba(251, 191, 36, 0.36)',
+  },
+  fintechSafeDaysText: {
+    fontSize: 10,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  fintechSafeSetupText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#34D399',
   },
   cardContainer: {
     position: 'relative',
@@ -1389,6 +1886,75 @@ const styles = StyleSheet.create({
     textShadowOffset: { width: 0, height: 0 },
     textShadowRadius: 10,
   },
+  cyberSummaryGrid: {
+    marginTop: 14,
+    paddingTop: 11,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(0, 240, 255, 0.22)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  cyberFlowCol: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+  cyberFlowDivider: {
+    width: 1,
+    height: 26,
+    backgroundColor: 'rgba(0, 240, 255, 0.20)',
+  },
+  cyberFlowLabel: {
+    fontFamily: MONO_FONT,
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    color: 'rgba(186, 230, 253, 0.72)',
+  },
+  cyberFlowValue: {
+    fontFamily: MONO_FONT,
+    fontSize: 15,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+  },
+  cyberIncomeValue: {
+    color: '#00F59B',
+    textShadowColor: 'rgba(0, 245, 155, 0.35)',
+    textShadowOffset: { width: 0, height: 0 },
+    textShadowRadius: 6,
+  },
+  cyberExpenseValue: {
+    color: '#FF5C8A',
+    textShadowColor: 'rgba(255, 92, 138, 0.35)',
+    textShadowOffset: { width: 0, height: 0 },
+    textShadowRadius: 6,
+  },
+  cyberWalletOuter: {
+    position: 'relative',
+    borderColor: 'rgba(0, 240, 255, 0.55)',
+    overflow: 'hidden',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.32,
+    shadowRadius: 18,
+    elevation: 8,
+  },
+  cyberPassCard: {
+    position: 'relative',
+    backgroundColor: 'rgba(7, 25, 47, 0.55)',
+    overflow: 'hidden',
+    padding: 18,
+  },
+  cyberMonoText: {
+    fontFamily: MONO_FONT,
+  },
+  chiikawaWalletOuter: {
+    overflow: 'hidden',
+    shadowOffset: { width: 0, height: 8 },
+    shadowRadius: 18,
+    elevation: 6,
+  },
   pressed: {
     opacity: 0.78,
   },
@@ -1396,9 +1962,6 @@ const styles = StyleSheet.create({
     position: 'relative',
     overflow: 'hidden',
     padding: 16,
-    shadowOffset: { width: 0, height: 8 },
-    shadowRadius: 18,
-    elevation: 6,
   },
   chiikawaLeftCol: {
     minWidth: 0,

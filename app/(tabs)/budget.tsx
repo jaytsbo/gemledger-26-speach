@@ -99,7 +99,8 @@ function sanitizeNumericInput(raw: string, allowDecimals: boolean): string {
 
 export default function BudgetScreen() {
   const insets = useSafeAreaInsets();
-  const { colors, isDark, isChiikawa, preset, radius } = useAppTheme();
+  const { colors, isDark, isFintech, isCyberpunk, isChiikawa, showHudReticle, preset, radius } =
+    useAppTheme();
 
   const transactions = useLedgerStore((s) => s.transactions);
   const settings = useLedgerStore((s) => s.settings);
@@ -311,15 +312,23 @@ export default function BudgetScreen() {
                 styles.titleAccent,
                 {
                   backgroundColor: colors.primary,
-                  shadowColor: colors.primary,
+                  shadowColor: isCyberpunk ? colors.primary : 'transparent',
                   shadowOffset: { width: 0, height: 0 },
-                  shadowOpacity: isChiikawa ? 0 : (isDark ? 0.65 : 0.3),
-                  shadowRadius: 8,
-                  borderRadius: isChiikawa ? 3 : 2,
+                  shadowOpacity: isCyberpunk ? (isDark ? 0.65 : 0.3) : 0,
+                  shadowRadius: isCyberpunk ? 8 : 0,
+                  borderRadius: isCyberpunk ? 2 : 3,
                 },
               ]}
             />
-            <Text style={[styles.pageTitle, { color: colors.text }]}>月度預算</Text>
+            <Text
+              style={[
+                styles.pageTitle,
+                { color: colors.text },
+                !isCyberpunk && styles.sansFont,
+              ]}
+            >
+              月度預算
+            </Text>
           </View>
 
           <View style={styles.headerRightRow}>
@@ -334,13 +343,21 @@ export default function BudgetScreen() {
                 {
                   backgroundColor: colors.surface,
                   borderColor: colors.cardBorder,
-                  borderRadius: isChiikawa ? 999 : HUD_RADIUS,
+                  borderRadius: isChiikawa ? 999 : isFintech ? radius.md : HUD_RADIUS,
                   borderWidth: isChiikawa ? 1.5 : 1,
                 },
               ]}
             >
               <SlidersHorizontal size={13} color={colors.primary} strokeWidth={2.2} />
-              <Text style={[styles.batchBtnText, { color: colors.text }]}>批次設定</Text>
+              <Text
+                style={[
+                  styles.batchBtnText,
+                  { color: colors.text },
+                  !isCyberpunk && styles.sansFont,
+                ]}
+              >
+                批次設定
+              </Text>
             </SpringPressable>
 
             <SettingsGearButton />
@@ -354,7 +371,7 @@ export default function BudgetScreen() {
             {
               backgroundColor: colors.surface,
               borderColor: colors.cardBorder,
-              borderRadius: isChiikawa ? radius.card : HUD_RADIUS,
+              borderRadius: isCyberpunk ? HUD_RADIUS : radius.card,
               borderWidth: isChiikawa ? 1.5 : 1,
             },
           ]}
@@ -370,7 +387,7 @@ export default function BudgetScreen() {
               {
                 backgroundColor: colors.surfaceElevated,
                 borderColor: colors.border,
-                borderRadius: isChiikawa ? 999 : 6,
+                borderRadius: isChiikawa ? 999 : isFintech ? radius.sm : 6,
               },
             ]}
           >
@@ -388,13 +405,21 @@ export default function BudgetScreen() {
                 styles.monthGlowDot,
                 {
                   backgroundColor: monthDotColor,
-                  shadowColor: monthDotColor,
-                  shadowOpacity: isChiikawa ? 0 : 0.95,
-                  elevation: isChiikawa ? 0 : 3,
+                  shadowColor: isCyberpunk ? monthDotColor : 'transparent',
+                  shadowOpacity: isCyberpunk ? 0.95 : 0,
+                  elevation: isCyberpunk ? 3 : 0,
                 },
               ]}
             />
-            <Text style={[styles.monthText, { color: colors.text }]}>{yearMonth}</Text>
+            <Text
+              style={[
+                styles.monthText,
+                { color: colors.text },
+                !isCyberpunk && styles.sansFont,
+              ]}
+            >
+              {yearMonth}
+            </Text>
           </Pressable>
 
           <SpringPressable
@@ -408,7 +433,7 @@ export default function BudgetScreen() {
               {
                 backgroundColor: colors.surfaceElevated,
                 borderColor: colors.border,
-                borderRadius: isChiikawa ? 999 : 6,
+                borderRadius: isChiikawa ? 999 : isFintech ? radius.sm : 6,
               },
             ]}
           >
@@ -491,21 +516,27 @@ export default function BudgetScreen() {
               style={[
                 styles.ghostAddBtn,
                 {
-                  borderColor: isChiikawa
-                    ? colors.cardBorder
-                    : isDark
+                  borderColor: isCyberpunk
+                    ? isDark
                       ? 'rgba(0, 240, 255, 0.36)'
-                      : colors.border,
-                  backgroundColor: isChiikawa
-                    ? colors.surface
-                    : isDark
+                      : colors.border
+                    : colors.cardBorder,
+                  backgroundColor: isCyberpunk
+                    ? isDark
                       ? 'rgba(10, 15, 30, 0.42)'
-                      : colors.surface,
-                  borderRadius: isChiikawa ? radius.card : HUD_RADIUS,
+                      : colors.surface
+                    : colors.surface,
+                  borderRadius: isCyberpunk ? HUD_RADIUS : radius.card,
                 },
               ]}
             >
-              <Text style={[styles.ghostAddText, { color: colors.primary }]}>
+              <Text
+                style={[
+                  styles.ghostAddText,
+                  { color: colors.primary },
+                  !isCyberpunk && styles.sansFont,
+                ]}
+              >
                 ＋ 新增類別預算
               </Text>
             </SpringPressable>
@@ -529,16 +560,24 @@ export default function BudgetScreen() {
               styles.pickerSheet,
               {
                 backgroundColor: colors.modalBg,
-                borderColor: isChiikawa ? colors.cardBorder : colors.primary,
-                borderTopLeftRadius: isChiikawa ? radius.card : HUD_RADIUS_LG,
-                borderTopRightRadius: isChiikawa ? radius.card : HUD_RADIUS_LG,
+                borderColor: isCyberpunk ? colors.primary : colors.cardBorder,
+                borderTopLeftRadius: isCyberpunk ? HUD_RADIUS_LG : radius.card,
+                borderTopRightRadius: isCyberpunk ? HUD_RADIUS_LG : radius.card,
               },
             ]}
             onPress={(e) => e.stopPropagation()}
           >
-            <HudReticle variant="primary" />
+            {showHudReticle ? <HudReticle variant="primary" /> : null}
             <View style={styles.pickerHeader}>
-              <Text style={[styles.pickerTitle, { color: colors.text }]}>選擇月份</Text>
+              <Text
+                style={[
+                  styles.pickerTitle,
+                  { color: colors.text },
+                  !isCyberpunk && styles.sansFont,
+                ]}
+              >
+                選擇月份
+              </Text>
               <Pressable
                 onPress={() => setMonthPickerVisible(false)}
                 style={[
@@ -546,7 +585,7 @@ export default function BudgetScreen() {
                   {
                     backgroundColor: colors.surfaceElevated,
                     borderColor: colors.cardBorder,
-                    borderRadius: isChiikawa ? 999 : HUD_RADIUS,
+                    borderRadius: isChiikawa ? 999 : isFintech ? radius.sm : HUD_RADIUS,
                   },
                 ]}
               >
@@ -572,7 +611,7 @@ export default function BudgetScreen() {
                           ? colors.primaryBg
                           : colors.surfaceElevated,
                         borderColor: isSelected ? colors.primary : colors.cardBorder,
-                        borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
+                        borderRadius: isCyberpunk ? HUD_RADIUS : radius.md,
                       },
                       pressed && styles.pressed,
                     ]}
@@ -581,6 +620,7 @@ export default function BudgetScreen() {
                       style={[
                         styles.pickerOptionText,
                         { color: isSelected ? colors.primary : colors.text },
+                        !isCyberpunk && styles.sansFont,
                       ]}
                     >
                       {label}
@@ -612,16 +652,22 @@ export default function BudgetScreen() {
               styles.pickerSheet,
               {
                 backgroundColor: colors.modalBg,
-                borderColor: isChiikawa ? colors.cardBorder : colors.primary,
-                borderTopLeftRadius: isChiikawa ? radius.card : HUD_RADIUS_LG,
-                borderTopRightRadius: isChiikawa ? radius.card : HUD_RADIUS_LG,
+                borderColor: isCyberpunk ? colors.primary : colors.cardBorder,
+                borderTopLeftRadius: isCyberpunk ? HUD_RADIUS_LG : radius.card,
+                borderTopRightRadius: isCyberpunk ? HUD_RADIUS_LG : radius.card,
               },
             ]}
             onPress={(e) => e.stopPropagation()}
           >
-            <HudReticle variant="primary" />
+            {showHudReticle ? <HudReticle variant="primary" /> : null}
             <View style={styles.pickerHeader}>
-              <Text style={[styles.pickerTitle, { color: colors.text }]}>
+              <Text
+                style={[
+                  styles.pickerTitle,
+                  { color: colors.text },
+                  !isCyberpunk && styles.sansFont,
+                ]}
+              >
                 選擇要設定預算的類別
               </Text>
               <Pressable
@@ -631,7 +677,7 @@ export default function BudgetScreen() {
                   {
                     backgroundColor: colors.surfaceElevated,
                     borderColor: colors.cardBorder,
-                    borderRadius: isChiikawa ? 999 : HUD_RADIUS,
+                    borderRadius: isChiikawa ? 999 : isFintech ? radius.sm : HUD_RADIUS,
                   },
                 ]}
               >
@@ -655,7 +701,7 @@ export default function BudgetScreen() {
                       {
                         backgroundColor: colors.surfaceElevated,
                         borderColor: colors.cardBorder,
-                        borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
+                        borderRadius: isCyberpunk ? HUD_RADIUS : radius.md,
                       },
                       pressed && styles.pressed,
                     ]}
@@ -667,18 +713,30 @@ export default function BudgetScreen() {
                           {
                             backgroundColor: meta.bgColor,
                             borderColor: `${catColor}45`,
-                            borderRadius: isChiikawa ? 10 : 6,
+                            borderRadius: isChiikawa ? 10 : isFintech ? radius.sm : 6,
                           },
                         ]}
                       >
                         <LedgerIcon name={item.icon} size={15} color={catColor} />
                       </View>
-                      <Text style={[styles.pickerOptionText, { color: colors.text }]}>
+                      <Text
+                        style={[
+                          styles.pickerOptionText,
+                          { color: colors.text },
+                          !isCyberpunk && styles.sansFont,
+                        ]}
+                      >
                         {item.category}
                       </Text>
                     </View>
                     {item.spent > 0 ? (
-                      <Text style={[styles.unbudgetedSpentHint, { color: colors.textMuted }]}>
+                      <Text
+                        style={[
+                          styles.unbudgetedSpentHint,
+                          { color: colors.textMuted },
+                          !isCyberpunk && styles.sansFont,
+                        ]}
+                      >
                         本月已花 {formatMoney(item.spent, summary.currency)}
                       </Text>
                     ) : null}
@@ -736,7 +794,7 @@ function TotalCapEditModal({
   onClose,
   onSave,
 }: TotalCapEditModalProps) {
-  const { colors, isChiikawa, radius } = useAppTheme();
+  const { colors, isCyberpunk, radius } = useAppTheme();
   const settings = useLedgerStore((s) => s.settings);
   const baseCurrency = useLedgerStore((s) => s.baseCurrency);
   const exchangeRates = useLedgerStore((s) => s.exchangeRates);
@@ -874,14 +932,26 @@ function TotalCapEditModal({
           {
             backgroundColor: colors.surfaceElevated,
             borderColor: colors.border,
-            borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
+            borderRadius: isCyberpunk ? HUD_RADIUS : radius.md,
           },
         ]}
       >
-        <Text style={[styles.capHintLabel, { color: colors.textMuted }]}>
+        <Text
+          style={[
+            styles.capHintLabel,
+            { color: colors.textMuted },
+            !isCyberpunk && styles.sansFont,
+          ]}
+        >
           目前各類別預算加總
         </Text>
-        <Text style={[styles.capHintVal, { color: colors.text }]}>
+        <Text
+          style={[
+            styles.capHintVal,
+            { color: colors.text },
+            !isCyberpunk && styles.sansFont,
+          ]}
+        >
           {formatMoney(allocatedTotal, baseCurrency)}
         </Text>
       </View>
@@ -900,11 +970,17 @@ function TotalCapEditModal({
           {
             backgroundColor: colors.inputBg,
             borderColor: errorMsg ? colors.expense : scope === 'month' ? colors.accent : colors.primary,
-            borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
+            borderRadius: isCyberpunk ? HUD_RADIUS : radius.md,
           },
         ]}
       >
-        <Text style={[styles.capCurrencyPrefix, { color: colors.textMuted }]}>
+        <Text
+          style={[
+            styles.capCurrencyPrefix,
+            { color: colors.textMuted },
+            !isCyberpunk && styles.sansFont,
+          ]}
+        >
           {getCurrencySymbol(baseCurrency)}
         </Text>
         <TextInput
@@ -917,12 +993,24 @@ function TotalCapEditModal({
           placeholder="留空 = 自動使用類別加總"
           placeholderTextColor={colors.textMuted}
           keyboardType={allowDecimals ? 'decimal-pad' : 'number-pad'}
-          style={[styles.capTextInput, { color: colors.text }]}
+          style={[
+            styles.capTextInput,
+            { color: colors.text },
+            !isCyberpunk && styles.sansFont,
+          ]}
         />
       </View>
 
       {errorMsg ? (
-        <Text style={[styles.capErrorText, { color: colors.expense }]}>{errorMsg}</Text>
+        <Text
+          style={[
+            styles.capErrorText,
+            { color: colors.expense },
+            !isCyberpunk && styles.sansFont,
+          ]}
+        >
+          {errorMsg}
+        </Text>
       ) : null}
 
       <View style={styles.capActionsRow}>
@@ -937,12 +1025,18 @@ function TotalCapEditModal({
               {
                 backgroundColor: colors.expenseBg,
                 borderColor: `${colors.expense}60`,
-                borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
+                borderRadius: isCyberpunk ? HUD_RADIUS : radius.md,
               },
             ]}
           >
             <Trash2 size={14} color={colors.expense} />
-            <Text style={[styles.capClearText, { color: colors.expense }]}>
+            <Text
+              style={[
+                styles.capClearText,
+                { color: colors.expense },
+                !isCyberpunk && styles.sansFont,
+              ]}
+            >
               {scope === 'month' && effectiveCap.defaultLimit !== null
                 ? '還原預設'
                 : '改用類別加總'}
@@ -959,7 +1053,7 @@ function TotalCapEditModal({
             styles.capSaveBtn,
             {
               backgroundColor: scope === 'month' ? colors.accent : colors.primary,
-              borderRadius: isChiikawa ? radius.md : HUD_RADIUS,
+              borderRadius: isCyberpunk ? HUD_RADIUS : radius.md,
             },
           ]}
         >
@@ -968,7 +1062,13 @@ function TotalCapEditModal({
           ) : (
             <Save size={15} color={colors.onPrimary} />
           )}
-          <Text style={[styles.capSaveText, { color: colors.onPrimary }]}>
+          <Text
+            style={[
+              styles.capSaveText,
+              { color: colors.onPrimary },
+              !isCyberpunk && styles.sansFont,
+            ]}
+          >
             儲存總上限
           </Text>
         </SpringPressable>
@@ -1254,5 +1354,8 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.78,
+  },
+  sansFont: {
+    fontFamily: undefined,
   },
 });

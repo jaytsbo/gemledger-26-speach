@@ -57,7 +57,7 @@ export function ManualBookkeepView({
   onCloseModal,
   onDirtyChange,
 }: ManualBookkeepViewProps) {
-  const { colors } = useAppTheme();
+  const { colors, isFintech, preset, showHudReticle, radius } = useAppTheme();
   const settings = useLedgerStore((s) => s.settings);
   const exchangeRates = useLedgerStore((s) => s.exchangeRates);
   const baseCurrency = useLedgerStore((s) => s.baseCurrency);
@@ -469,7 +469,10 @@ export function ManualBookkeepView({
       <ScrollView
         ref={manualScrollRef}
         style={styles.flex1}
-        contentContainerStyle={styles.manualContent}
+        contentContainerStyle={[
+          styles.manualContent,
+          isFintech && styles.fintechManualContent,
+        ]}
         keyboardShouldPersistTaps="handled"
       >
         {/* Status / Error Feedback */}
@@ -539,42 +542,76 @@ export function ManualBookkeepView({
         <View
           style={[
             styles.amountCard,
+            isFintech && [
+              styles.fintechAmountCard,
+              { borderRadius: radius.card },
+            ],
             {
               backgroundColor: colors.card,
               borderColor: isTransferCreate ? colors.primary : colors.cardBorder,
             },
           ]}
         >
-          <HudReticle variant="primary" />
+          {showHudReticle ? <HudReticle variant="primary" /> : null}
 
           {isTransferCreate ? (
             <View
               style={[
                 styles.transferNoticePill,
+                isFintech && { borderRadius: radius.sm, paddingVertical: 6 },
                 { backgroundColor: colors.primaryBg, borderColor: colors.primary },
               ]}
             >
-              <Text style={[styles.flowBtnText, { color: colors.primary }]}>
+              <Text
+                style={[
+                  styles.flowBtnText,
+                  isFintech && styles.sansFont,
+                  { color: colors.primary },
+                ]}
+              >
                 內部轉帳：{account} → {toAccount}
               </Text>
             </View>
           ) : (
-            <View style={styles.flowToggleRow}>
+            <View
+              style={[
+                styles.flowToggleRow,
+                isFintech && [
+                  styles.fintechFlowToggleTrack,
+                  {
+                    backgroundColor: colors.inputBg,
+                    borderColor: colors.border,
+                    borderRadius: radius.md,
+                  },
+                ],
+              ]}
+            >
               <SpringPressable
                 pressedScale={0.95}
                 haptic="selection"
                 onPress={() => setIsExpense(true)}
                 style={[
                   styles.flowBtn,
+                  isFintech && styles.fintechFlowBtn,
                   {
-                    backgroundColor: isExpense ? colors.expenseBg : colors.inputBg,
-                    borderColor: isExpense ? colors.expense : colors.border,
+                    backgroundColor: isExpense
+                      ? colors.expenseBg
+                      : isFintech
+                        ? 'transparent'
+                        : colors.inputBg,
+                    borderColor: isExpense
+                      ? colors.expense
+                      : isFintech
+                        ? 'transparent'
+                        : colors.border,
+                    borderRadius: isFintech ? radius.sm : HUD_RADIUS,
                   },
                 ]}
               >
                 <Text
                   style={[
                     styles.flowBtnText,
+                    isFintech && styles.sansFont,
                     { color: isExpense ? colors.expense : colors.textSecondary },
                   ]}
                 >
@@ -588,15 +625,26 @@ export function ManualBookkeepView({
                 onPress={() => setIsExpense(false)}
                 style={[
                   styles.flowBtn,
+                  isFintech && styles.fintechFlowBtn,
                   {
-                    backgroundColor: !isExpense ? colors.incomeBg : colors.inputBg,
-                    borderColor: !isExpense ? colors.income : colors.border,
+                    backgroundColor: !isExpense
+                      ? colors.incomeBg
+                      : isFintech
+                        ? 'transparent'
+                        : colors.inputBg,
+                    borderColor: !isExpense
+                      ? colors.income
+                      : isFintech
+                        ? 'transparent'
+                        : colors.border,
+                    borderRadius: isFintech ? radius.sm : HUD_RADIUS,
                   },
                 ]}
               >
                 <Text
                   style={[
                     styles.flowBtnText,
+                    isFintech && styles.sansFont,
                     { color: !isExpense ? colors.income : colors.textSecondary },
                   ]}
                 >
@@ -610,6 +658,7 @@ export function ManualBookkeepView({
             <View
               style={[
                 styles.transferNoticePill,
+                isFintech && { borderRadius: radius.sm, paddingVertical: 6 },
                 { backgroundColor: colors.warningBg, borderColor: colors.warning },
               ]}
             >
@@ -619,10 +668,11 @@ export function ManualBookkeepView({
             </View>
           ) : null}
 
-          <View style={styles.amountDisplayRow}>
+          <View style={[styles.amountDisplayRow, isFintech && styles.fintechAmountDisplayRow]}>
             <Text
               style={[
                 styles.amountCurrencyPrefix,
+                isFintech && [styles.sansFont, styles.fintechAmountCurrencyPrefix],
                 {
                   color: isTransferCreate
                     ? colors.primary
@@ -639,6 +689,7 @@ export function ManualBookkeepView({
               adjustsFontSizeToFit
               style={[
                 styles.amountDisplayText,
+                isFintech && [styles.sansFont, styles.fintechAmountDisplayText],
                 {
                   color: isTransferCreate
                     ? colors.primary
@@ -653,7 +704,13 @@ export function ManualBookkeepView({
           </View>
 
           {hasArithmeticOperator ? (
-            <Text style={[styles.evaluatedPreview, { color: colors.textSecondary }]}>
+            <Text
+              style={[
+                styles.evaluatedPreview,
+                isFintech && styles.sansFont,
+                { color: colors.textSecondary },
+              ]}
+            >
               計算結果 = {formatMoney(evaluatedAmount, currency)}
             </Text>
           ) : null}
@@ -662,16 +719,29 @@ export function ManualBookkeepView({
           <View
             style={[
               styles.fxPreviewBar,
+              isFintech && [styles.fintechFxPreviewBar, { borderRadius: radius.sm }],
               { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
             ]}
           >
-            <Text style={[styles.fxPreviewLabel, { color: colors.textSecondary }]}>
+            <Text
+              style={[
+                styles.fxPreviewLabel,
+                isFintech && styles.sansFont,
+                { color: colors.textSecondary },
+              ]}
+            >
               {currency === baseCurrency
                 ? `基準幣別 · ${CURRENCY_LABELS[currency] || currency}`
                 : `即時換算 · ${baseCurrency}`}
             </Text>
             <View style={styles.fxPreviewRight}>
-              <Text style={[styles.fxPreviewValue, { color: colors.text }]}>
+              <Text
+                style={[
+                  styles.fxPreviewValue,
+                  isFintech && styles.sansFont,
+                  { color: colors.text },
+                ]}
+              >
                 {currency === baseCurrency
                   ? formatMoney(evaluatedAmount, baseCurrency)
                   : `≈ ${formatMoney(isTransferCreate ? convertedBaseAmount : isExpense ? -convertedBaseAmount : convertedBaseAmount, baseCurrency)}`}
@@ -688,14 +758,23 @@ export function ManualBookkeepView({
                   accessibilityLabel="開啟拆帳明細"
                   style={[
                     styles.splitTriggerBtn,
+                    isFintech && [styles.fintechSplitTriggerBtn, { borderRadius: 999 }],
                     {
                       backgroundColor: colors.primaryBg,
-                      borderColor: colors.primary,
+                      borderColor: isFintech ? colors.primaryGlow : colors.primary,
                     },
                   ]}
                 >
                   <Users size={12} color={colors.primary} />
-                  <Text style={[styles.splitTriggerText, { color: colors.primary }]}>拆帳</Text>
+                  <Text
+                    style={[
+                      styles.splitTriggerText,
+                      isFintech && styles.sansFont,
+                      { color: colors.primary },
+                    ]}
+                  >
+                    拆帳
+                  </Text>
                 </SpringPressable>
               ) : null}
             </View>
@@ -703,12 +782,23 @@ export function ManualBookkeepView({
         </View>
 
         {/* 11-Currency Horizontal Selector */}
-        <View style={styles.sectionBlock}>
-          <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>幣別</Text>
+        <View style={[styles.sectionBlock, isFintech && styles.fintechSectionBlock]}>
+          <Text
+            style={[
+              styles.sectionLabel,
+              isFintech && styles.sansFont,
+              { color: colors.textSecondary },
+            ]}
+          >
+            幣別
+          </Text>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.horizontalList}
+            contentContainerStyle={[
+              styles.horizontalList,
+              isFintech && styles.fintechHorizontalList,
+            ]}
           >
             {SUPPORTED_CURRENCIES.map((cur) => {
               const selected = currency === cur;
@@ -720,8 +810,15 @@ export function ManualBookkeepView({
                   onPress={() => setCurrency(cur)}
                   style={[
                     styles.chipPill,
+                    isFintech && styles.fintechChipPill,
                     {
-                      backgroundColor: selected ? colors.primary : colors.card,
+                      backgroundColor: selected
+                        ? isFintech
+                          ? colors.primaryBg
+                          : colors.primary
+                        : isFintech
+                          ? colors.surfaceElevated
+                          : colors.card,
                       borderColor: selected ? colors.primary : colors.border,
                     },
                   ]}
@@ -730,7 +827,14 @@ export function ManualBookkeepView({
                     style={[
                       styles.chipPillText,
                       styles.monoChipText,
-                      { color: selected ? colors.onPrimary : colors.text },
+                      isFintech && styles.fintechChipPillText,
+                      {
+                        color: selected
+                          ? isFintech
+                            ? colors.primary
+                            : colors.onPrimary
+                          : colors.text,
+                      },
                     ]}
                   >
                     {cur} {getCurrencySymbol(cur)}
@@ -742,16 +846,27 @@ export function ManualBookkeepView({
         </View>
 
         {/* Category Chips */}
-        <View style={styles.sectionBlock}>
-          <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>分類</Text>
+        <View style={[styles.sectionBlock, isFintech && styles.fintechSectionBlock]}>
+          <Text
+            style={[
+              styles.sectionLabel,
+              isFintech && styles.sansFont,
+              { color: colors.textSecondary },
+            ]}
+          >
+            分類
+          </Text>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.horizontalList}
+            contentContainerStyle={[
+              styles.horizontalList,
+              isFintech && styles.fintechHorizontalList,
+            ]}
           >
             {settings.categories.map((cat) => {
               const selected = category === cat;
-              const meta = getCategoryMeta(cat);
+              const meta = getCategoryMeta(cat, preset);
               return (
                 <SpringPressable
                   key={cat}
@@ -772,8 +887,13 @@ export function ManualBookkeepView({
                   }}
                   style={[
                     styles.chipPill,
+                    isFintech && styles.fintechChipPill,
                     {
-                      backgroundColor: selected ? meta.bgColor : colors.card,
+                      backgroundColor: selected
+                        ? meta.bgColor
+                        : isFintech
+                          ? colors.surfaceElevated
+                          : colors.card,
                       borderColor: selected ? meta.color : colors.border,
                     },
                   ]}
@@ -787,6 +907,7 @@ export function ManualBookkeepView({
                   <Text
                     style={[
                       styles.chipPillText,
+                      isFintech && styles.fintechChipPillText,
                       { color: selected ? meta.color : colors.text },
                     ]}
                   >
@@ -810,14 +931,26 @@ export function ManualBookkeepView({
         ]
           .filter((sec) => sec.visible)
           .map((sec) => (
-            <View key={sec.label} style={styles.sectionBlock}>
-              <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>
+            <View
+              key={sec.label}
+              style={[styles.sectionBlock, isFintech && styles.fintechSectionBlock]}
+            >
+              <Text
+                style={[
+                  styles.sectionLabel,
+                  isFintech && styles.sansFont,
+                  { color: colors.textSecondary },
+                ]}
+              >
                 {sec.label}
               </Text>
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalList}
+                contentContainerStyle={[
+                  styles.horizontalList,
+                  isFintech && styles.fintechHorizontalList,
+                ]}
               >
                 {settings.accounts.map((acc) => {
                   const selected = sec.selectedAcc === acc;
@@ -833,8 +966,13 @@ export function ManualBookkeepView({
                       }}
                       style={[
                         styles.chipPill,
+                        isFintech && styles.fintechChipPill,
                         {
-                          backgroundColor: selected ? meta.bgColor : colors.card,
+                          backgroundColor: selected
+                            ? meta.bgColor
+                            : isFintech
+                              ? colors.surfaceElevated
+                              : colors.card,
                           borderColor: selected ? meta.color : colors.border,
                         },
                       ]}
@@ -842,6 +980,7 @@ export function ManualBookkeepView({
                       <Text
                         style={[
                           styles.chipPillText,
+                          isFintech && styles.fintechChipPillText,
                           { color: selected ? meta.color : colors.text },
                         ]}
                       >
@@ -858,12 +997,21 @@ export function ManualBookkeepView({
         <View
           style={[
             styles.formCard,
+            isFintech && [styles.fintechFormCard, { borderRadius: radius.card }],
             { backgroundColor: colors.card, borderColor: colors.cardBorder },
           ]}
         >
           <View style={styles.formRow}>
             <View style={styles.flex1}>
-              <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>品項名稱</Text>
+              <Text
+                style={[
+                  styles.inputLabel,
+                  isFintech && styles.sansFont,
+                  { color: colors.textSecondary },
+                ]}
+              >
+                品項名稱
+              </Text>
               <TextInput
                 value={itemName}
                 onChangeText={setItemName}
@@ -873,6 +1021,7 @@ export function ManualBookkeepView({
                 placeholderTextColor={colors.textMuted}
                 style={[
                   styles.textInput,
+                  isFintech && [styles.fintechTextInput, { borderRadius: radius.sm }],
                   {
                     backgroundColor: colors.inputBg,
                     borderColor: colors.border,
@@ -882,7 +1031,15 @@ export function ManualBookkeepView({
               />
             </View>
             <View style={styles.flex1}>
-              <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>備註</Text>
+              <Text
+                style={[
+                  styles.inputLabel,
+                  isFintech && styles.sansFont,
+                  { color: colors.textSecondary },
+                ]}
+              >
+                備註
+              </Text>
               <TextInput
                 value={note}
                 onChangeText={setNote}
@@ -892,6 +1049,7 @@ export function ManualBookkeepView({
                 placeholderTextColor={colors.textMuted}
                 style={[
                   styles.textInput,
+                  isFintech && [styles.fintechTextInput, { borderRadius: radius.sm }],
                   {
                     backgroundColor: colors.inputBg,
                     borderColor: colors.border,
@@ -904,7 +1062,15 @@ export function ManualBookkeepView({
 
           <View style={styles.formRow}>
             <View style={styles.flex1}>
-              <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>日期</Text>
+              <Text
+                style={[
+                  styles.inputLabel,
+                  isFintech && styles.sansFont,
+                  { color: colors.textSecondary },
+                ]}
+              >
+                日期
+              </Text>
               <TextInput
                 value={date}
                 onChangeText={setDate}
@@ -915,6 +1081,7 @@ export function ManualBookkeepView({
                 style={[
                   styles.textInput,
                   styles.tabularInput,
+                  isFintech && [styles.fintechTextInput, styles.sansFont, { borderRadius: radius.sm }],
                   {
                     backgroundColor: colors.inputBg,
                     borderColor: colors.border,
@@ -924,7 +1091,15 @@ export function ManualBookkeepView({
               />
             </View>
             <View style={styles.timeInputWrap}>
-              <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>時間</Text>
+              <Text
+                style={[
+                  styles.inputLabel,
+                  isFintech && styles.sansFont,
+                  { color: colors.textSecondary },
+                ]}
+              >
+                時間
+              </Text>
               <TextInput
                 value={time}
                 onChangeText={setTime}
@@ -935,6 +1110,7 @@ export function ManualBookkeepView({
                 style={[
                   styles.textInput,
                   styles.tabularInput,
+                  isFintech && [styles.fintechTextInput, styles.sansFont, { borderRadius: radius.sm }],
                   {
                     backgroundColor: colors.inputBg,
                     borderColor: colors.border,
@@ -952,16 +1128,34 @@ export function ManualBookkeepView({
               }}
               style={[
                 styles.nowBtn,
-                { backgroundColor: colors.primaryBg, borderColor: colors.primary },
+                isFintech && [styles.fintechNowBtn, { borderRadius: radius.sm }],
+                {
+                  backgroundColor: colors.primaryBg,
+                  borderColor: isFintech ? colors.primaryGlow : colors.primary,
+                },
               ]}
             >
-              <Text style={[styles.nowBtnText, { color: colors.primary }]}>現在</Text>
+              <Text
+                style={[
+                  styles.nowBtnText,
+                  isFintech && styles.sansFont,
+                  { color: colors.primary },
+                ]}
+              >
+                現在
+              </Text>
             </SpringPressable>
           </View>
 
           {/* #Tags Input & Pill Bar */}
           <View style={styles.tagsBlock}>
-            <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>
+            <Text
+              style={[
+                styles.inputLabel,
+                isFintech && styles.sansFont,
+                { color: colors.textSecondary },
+              ]}
+            >
               #標籤（逗號 / 空白 / Enter 新增）
             </Text>
             <View style={styles.tagInputWrap}>
@@ -980,6 +1174,7 @@ export function ManualBookkeepView({
                 accessibilityLabel="新增標籤"
                 style={[
                   styles.textInput,
+                  isFintech && [styles.fintechTextInput, { borderRadius: radius.sm }],
                   {
                     flex: 1,
                     backgroundColor: colors.inputBg,
@@ -1001,13 +1196,22 @@ export function ManualBookkeepView({
                     accessibilityLabel={`移除標籤 ${tag}`}
                     style={[
                       styles.tagChip,
+                      isFintech && { borderRadius: 999 },
                       {
                         backgroundColor: colors.primaryBg,
                         borderColor: colors.primaryGlow,
                       },
                     ]}
                   >
-                    <Text style={[styles.tagChipText, { color: colors.primary }]}>#{tag}</Text>
+                    <Text
+                      style={[
+                        styles.tagChipText,
+                        isFintech && styles.sansFont,
+                        { color: colors.primary },
+                      ]}
+                    >
+                      #{tag}
+                    </Text>
                     <X size={11} color={colors.primary} />
                   </SpringPressable>
                 ))}
@@ -1018,13 +1222,22 @@ export function ManualBookkeepView({
           {/* Optional Project Selector */}
           {activeProjects.length > 0 ? (
             <View style={styles.tagsBlock}>
-              <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>
+              <Text
+                style={[
+                  styles.inputLabel,
+                  isFintech && styles.sansFont,
+                  { color: colors.textSecondary },
+                ]}
+              >
                 專案帳本（選填，再點一次取消）
               </Text>
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalList}
+                contentContainerStyle={[
+                  styles.horizontalList,
+                  isFintech && styles.fintechHorizontalList,
+                ]}
               >
                 {activeProjects.map((proj) => {
                   const selected = projectId === proj.id;
@@ -1042,8 +1255,13 @@ export function ManualBookkeepView({
                       accessibilityLabel={`專案 ${proj.name}`}
                       style={[
                         styles.chipPill,
+                        isFintech && styles.fintechChipPill,
                         {
-                          backgroundColor: selected ? `${projColor}24` : colors.inputBg,
+                          backgroundColor: selected
+                            ? `${projColor}24`
+                            : isFintech
+                              ? colors.surfaceElevated
+                              : colors.inputBg,
                           borderColor: selected ? projColor : colors.border,
                         },
                       ]}
@@ -1057,6 +1275,7 @@ export function ManualBookkeepView({
                       <Text
                         style={[
                           styles.chipPillText,
+                          isFintech && styles.fintechChipPillText,
                           { color: selected ? projColor : colors.textSecondary },
                         ]}
                       >
@@ -1070,11 +1289,25 @@ export function ManualBookkeepView({
           ) : null}
 
           {!editingTransaction && !editId ? (
-            <View style={[styles.continuousRow, { borderTopColor: colors.divider }]}>
+            <View
+              style={[
+                styles.continuousRow,
+                isFintech && styles.fintechContinuousRow,
+                { borderTopColor: colors.divider },
+              ]}
+            >
               <View style={styles.continuousLabelWrap}>
                 <Layers size={15} color={colors.primary} />
                 <View>
-                  <Text style={[styles.continuousTitle, { color: colors.text }]}>連續記帳</Text>
+                  <Text
+                    style={[
+                      styles.continuousTitle,
+                      isFintech && styles.sansFont,
+                      { color: colors.text },
+                    ]}
+                  >
+                    連續記帳
+                  </Text>
                   <Text style={[styles.continuousSub, { color: colors.textMuted }]}>
                     儲存後保持視窗開啟以快速輸入下一筆
                   </Text>
@@ -1096,8 +1329,9 @@ export function ManualBookkeepView({
         <View
           style={[
             styles.submitBar,
+            isFintech && styles.fintechSubmitBar,
             {
-              borderTopColor: colors.border,
+              borderTopColor: isFintech ? colors.divider : colors.border,
               flexDirection: 'row',
               alignItems: 'center',
               gap: 8,
@@ -1115,12 +1349,21 @@ export function ManualBookkeepView({
                   height: 46,
                   paddingHorizontal: 12,
                   justifyContent: 'center',
-                  backgroundColor: colors.chipBg,
+                  backgroundColor: isFintech ? colors.surfaceElevated : colors.chipBg,
                   borderColor: colors.border,
+                  borderRadius: isFintech ? radius.md : HUD_RADIUS,
                 },
               ]}
             >
-              <Text style={[styles.nowBtnText, { color: colors.textSecondary }]}>計算機</Text>
+              <Text
+                style={[
+                  styles.nowBtnText,
+                  isFintech && styles.sansFont,
+                  { color: colors.textSecondary },
+                ]}
+              >
+                計算機
+              </Text>
             </SpringPressable>
           ) : null}
           <SpringPressable
@@ -1132,16 +1375,21 @@ export function ManualBookkeepView({
               styles.submitBtn,
               {
                 flex: 1,
-                backgroundColor: isTransferCreate
+                borderRadius: isFintech ? radius.md : HUD_RADIUS,
+                backgroundColor: isFintech
                   ? colors.primary
-                  : isExpense
-                    ? colors.expense
-                    : colors.income,
-                borderColor: isTransferCreate
+                  : isTransferCreate
+                    ? colors.primary
+                    : isExpense
+                      ? colors.expense
+                      : colors.income,
+                borderColor: isFintech
                   ? colors.primary
-                  : isExpense
-                    ? colors.expense
-                    : colors.income,
+                  : isTransferCreate
+                    ? colors.primary
+                    : isExpense
+                      ? colors.expense
+                      : colors.income,
                 opacity: isSubmittingManual || isMissingEditTarget ? 0.55 : 1,
               },
             ]}
@@ -1149,13 +1397,21 @@ export function ManualBookkeepView({
             {isSubmittingManual ? (
               <ActivityIndicator
                 size="small"
-                color={isTransferCreate || !isExpense ? colors.onPrimary : '#FFFFFF'}
+                color={
+                  isFintech || isTransferCreate || !isExpense ? colors.onPrimary : '#FFFFFF'
+                }
               />
             ) : (
               <Text
                 style={[
                   styles.submitBtnText,
-                  { color: isTransferCreate || !isExpense ? colors.onPrimary : '#FFFFFF' },
+                  isFintech && styles.fintechSubmitBtnText,
+                  {
+                    color:
+                      isFintech || isTransferCreate || !isExpense
+                        ? colors.onPrimary
+                        : '#FFFFFF',
+                  },
                 ]}
               >
                 {editingTransaction || editId
@@ -1470,5 +1726,90 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     fontFamily: MONO_FONT,
     fontVariant: ['tabular-nums'],
+  },
+  sansFont: {
+    fontFamily: undefined,
+  },
+  fintechManualContent: {
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    paddingBottom: 12,
+    gap: 8,
+  },
+  fintechAmountCard: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 7,
+  },
+  fintechFlowToggleTrack: {
+    padding: 3,
+    gap: 4,
+    borderWidth: 1,
+  },
+  fintechFlowBtn: {
+    paddingVertical: 5,
+  },
+  fintechAmountDisplayRow: {
+    paddingVertical: 0,
+  },
+  fintechAmountCurrencyPrefix: {
+    fontSize: 20,
+    fontWeight: '700',
+  },
+  fintechAmountDisplayText: {
+    fontSize: 34,
+    fontWeight: '800',
+    letterSpacing: -0.5,
+  },
+  fintechFxPreviewBar: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  fintechSplitTriggerBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  fintechSectionBlock: {
+    gap: 4,
+  },
+  fintechHorizontalList: {
+    gap: 6,
+    paddingVertical: 1,
+  },
+  fintechChipPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  fintechChipPillText: {
+    fontSize: 12,
+    fontFamily: undefined,
+    fontWeight: '600',
+  },
+  fintechFormCard: {
+    padding: 10,
+    gap: 8,
+  },
+  fintechTextInput: {
+    height: 36,
+    fontSize: 13,
+  },
+  fintechNowBtn: {
+    height: 36,
+    paddingHorizontal: 11,
+  },
+  fintechContinuousRow: {
+    paddingTop: 8,
+  },
+  fintechSubmitBar: {
+    paddingHorizontal: 10,
+    paddingTop: 8,
+    paddingBottom: 4,
+  },
+  fintechSubmitBtnText: {
+    fontSize: 15,
+    fontFamily: undefined,
+    fontWeight: '700',
+    letterSpacing: 0.2,
   },
 });

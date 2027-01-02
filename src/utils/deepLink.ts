@@ -8,12 +8,14 @@ export interface QuickAddDeepLinkParams {
   mode?: string | string[];
   voice?: string | string[];
   editId?: string | string[];
+  projectId?: string | string[];
 }
 
 export interface QuickAddDeepLinkResult {
   initialMode: 'manual' | 'ai';
   autoStartVoice: boolean;
   editId?: string;
+  projectId?: string;
 }
 
 function getFirstParam(value?: string | string[]): string | undefined {
@@ -37,6 +39,8 @@ export function parseQuickAddDeepLinkParams(
   const editId = editIdRaw ? editIdRaw : undefined;
   const modeRaw = getFirstParam(params.mode)?.toLowerCase();
   const voiceRaw = getFirstParam(params.voice);
+  const projectIdRaw = getFirstParam(params.projectId);
+  const projectId = projectIdRaw ? projectIdRaw : undefined;
 
   let result: QuickAddDeepLinkResult;
   if (editId) {
@@ -49,11 +53,19 @@ export function parseQuickAddDeepLinkParams(
     result = {
       initialMode: 'ai',
       autoStartVoice: true,
+      ...(projectId ? { projectId } : {}),
     };
   } else if (modeRaw === 'ai') {
     result = {
       initialMode: 'ai',
       autoStartVoice: false,
+      ...(projectId ? { projectId } : {}),
+    };
+  } else if (projectId) {
+    result = {
+      initialMode: modeRaw === 'manual' ? 'manual' : 'ai',
+      autoStartVoice: false,
+      projectId,
     };
   } else {
     result = {
@@ -63,7 +75,7 @@ export function parseQuickAddDeepLinkParams(
   }
 
   console.log(
-    `[deepLink/parseQuickAddDeepLinkParams] Parsed - mode=${modeRaw ?? 'none'}, voice=${voiceRaw ?? 'none'}, editId=${editId ?? 'none'} -> initialMode=${result.initialMode}, autoStartVoice=${result.autoStartVoice}`,
+    `[deepLink/parseQuickAddDeepLinkParams] Parsed - mode=${modeRaw ?? 'none'}, voice=${voiceRaw ?? 'none'}, editId=${editId ?? 'none'}, projectId=${projectId ?? 'none'} -> initialMode=${result.initialMode}, autoStartVoice=${result.autoStartVoice}`,
   );
 
   return result;

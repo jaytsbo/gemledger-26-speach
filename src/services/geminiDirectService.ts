@@ -253,6 +253,7 @@ export interface GeminiDirectCallOptions {
   retryDelayMs?: number;
   textTimeoutMs?: number;
   mediaTimeoutMs?: number;
+  forcedProjectId?: string | null;
 }
 
 let memoryApiKeyFallback: string | null = null;
@@ -671,34 +672,35 @@ export function needsExtendedAiSchema(userMessage: string, settings: CustomSetti
   return false;
 }
 
+function resolveLockedProjectId(
+  forcedProjectId: string | null | undefined,
+  settings: CustomSettings,
+): string | undefined {
+  if (typeof forcedProjectId !== 'string') return undefined;
+  const trimmed = forcedProjectId.trim();
+  if (!trimmed) return undefined;
+  if (Array.isArray(settings.projects)) {
+    const matched = settings.projects.find((p) => p && p.id === trimmed);
+    if (matched?.archived) return undefined;
+  }
+  return trimmed;
+}
+
 function buildDirectSystemPrompt(
   currentDateStr: string,
   currentTimeStr: string,
   settings: CustomSettings,
   options?: { isImage?: boolean; isAudio?: boolean },
 ): string {
-  const activeProjects = getActiveProjects(settings);
-  const hasProjects = activeProjects.length > 0;
   const lines = [
     `記帳助手。現在:${currentDateStr} ${currentTimeStr}。預設幣別:${settings.baseCurrency || 'TWD'}。`,
     `分類白名單:${JSON.stringify(settings.categories)}`,
     `帳戶白名單:${JSON.stringify(settings.accounts)}`,
-  ];
-  if (hasProjects) {
-    lines.push(`專案清單:${JSON.stringify(activeProjects)}`);
-  }
-  lines.push(
     `規則:`,
     `1.日期時間未指定時用 ${currentDateStr} / ${currentTimeStr}（YYYY-MM-DD / HH:mm）。`,
     `2.金額：收入為正數，支出為負數；category/account 必選白名單；凡提及代墊/報銷（無論餐飲交通）category 必選「可報銷/代墊費用」。`,
-  );
+  ];
   let nextRule = 3;
-  if (hasProjects) {
-    lines.push(
-      `${nextRule}.若提及或屬於某專案（含簡稱／語音描述），填入對應專案 id 至 projectId，否則留空。`,
-    );
-    nextRule += 1;
-  }
   if (options?.isImage) {
     lines.push(
       `${nextRule}.圖片為發票或收據且含多項明細時，除非使用者要求合記一筆，否則請依各品項拆成多筆 transactions（各自對應合適 category，金額加總須等於合計，日期時間用發票時間），並在 note 保留商家名與發票號碼（如 GU41524367）。`,
@@ -710,7 +712,7 @@ function buildDirectSystemPrompt(
     : `${nextRule}.reply 限一句≤20字繁中短句。`;
   lines.push(
     replyRule,
-    `${nextRule + 1}.輸出JSON:{"reply":"","transactions":[{"name":"","amount":-100,"currency":"TWD","category":"","account":"","date":"${currentDateStr}","time":"${currentTimeStr}","note":""${hasProjects ? ',"projectId":""' : ''}}]}`,
+    `${nextRule + 1}.輸出JSON:{"reply":"","transactions":[{"name":"","amount":-100,"currency":"TWD","category":"","account":"","date":"${currentDateStr}","time":"${currentTimeStr}","note":""}]}`,
   );
   return lines.join('\n');
 }
@@ -734,7 +736,12 @@ function sanitizeGeminiDraft(
   settings: CustomSettings,
   currentDateStr: string,
   currentTimeStr: string,
-  options?: { userMessage?: string; replyText?: string; totalDraftCount?: number },
+  options?: {
+    userMessage?: string;
+    replyText?: string;
+    totalDraftCount?: number;
+    forcedProjectId?: string;
+  },
 ): AIParsedDraft {
   const accounts = Array.isArray(settings.accounts) ? settings.accounts : [];
   const categories = Array.isArray(settings.categories) ? settings.categories : [];
@@ -762,8 +769,9 @@ function sanitizeGeminiDraft(
     ...extractHashtagsFromMessage(options?.userMessage),
   ]);
   const projectId =
-    resolveProjectId(draft.projectId, settings) ??
-    matchActiveProjectFromMessage(options?.userMessage, settings);
+    typeof options?.forcedProjectId === 'string' && options.forcedProjectId.trim()
+      ? options.forcedProjectId.trim()
+      : undefined;
   const rawReimb = typeof draft.reimbursementStatus === 'string' ? draft.reimbursementStatus.trim() : '';
   let reimbursementStatus: 'pending' | 'settled' | undefined =
     rawReimb === 'pending' || rawReimb === 'settled'
@@ -843,7 +851,8 @@ async function executeSingleGeminiAttempt(params: {
   attempt: number;
   canRetryTransient: boolean;
   activeFields: { thinkingConfig: boolean; responseSchema: boolean };
-  schemaMode: 'lite' | 'lite+project';
+  schemaMode: 'lite';
+  forcedProjectId?: string;
   isImage: boolean;
   userMessage: string;
   startedAt: number;
@@ -862,6 +871,7 @@ async function executeSingleGeminiAttempt(params: {
     canRetryTransient,
     activeFields,
     schemaMode,
+    forcedProjectId,
     isImage,
     userMessage,
     startedAt,
@@ -1013,6 +1023,7 @@ async function executeSingleGeminiAttempt(params: {
         userMessage,
         replyText: parsed.reply,
         totalDraftCount: rawDrafts.length,
+        forcedProjectId,
       });
       const rawKey = rawKeys[i];
       if (rawKey && (keyCounts.get(rawKey) ?? 0) >= 2) {
@@ -1105,10 +1116,12 @@ export async function callGeminiDirectWithKey(
   options?: GeminiDirectCallOptions,
 ): Promise<AIBookkeeperResponse> {
   const startedAt = Date.now();
+  const lockedProjectId = resolveLockedProjectId(options?.forcedProjectId, settings);
   const cleanKey = apiKey.trim();
   if (!cleanKey) {
     const fb = fallbackParseTransaction(userMessage, settings, currentDateStr, currentTimeStr, {
       code: 'KEY_MISSING',
+      forcedProjectId: lockedProjectId,
     });
     return { ...fb, elapsedMs: Math.max(1, Date.now() - startedAt) };
   }
@@ -1125,11 +1138,9 @@ export async function callGeminiDirectWithKey(
     ? (options?.mediaTimeoutMs ?? GEMINI_MEDIA_TIMEOUT_MS)
     : (options?.textTimeoutMs ?? GEMINI_TEXT_TIMEOUT_MS);
 
-  const hasActiveProjects = getActiveProjects(settings).length > 0;
-  const schemaMode: 'lite' | 'lite+project' = hasActiveProjects ? 'lite+project' : 'lite';
-  const selectedResponseSchema = hasActiveProjects
-    ? BOOKKEEPER_LITE_WITH_PROJECT_SCHEMA
-    : BOOKKEEPER_LITE_RESPONSE_SCHEMA;
+  // Project assignment is strictly channel-locked (never ask Gemini to guess projects)
+  const schemaMode: 'lite' = 'lite';
+  const selectedResponseSchema = BOOKKEEPER_LITE_RESPONSE_SCHEMA;
 
   const parts: Array<Record<string, unknown>> = [];
   if (cleanMediaBase64) {
@@ -1220,6 +1231,7 @@ export async function callGeminiDirectWithKey(
           responseSchema: includeSchema,
         },
         schemaMode,
+        forcedProjectId: lockedProjectId,
         isImage,
         userMessage,
         startedAt,
@@ -1304,6 +1316,7 @@ export async function callGeminiDirectWithKey(
   const fallback = fallbackParseTransaction(userMessage, settings, currentDateStr, currentTimeStr, {
     code: lastFailureCode,
     detail: lastFailureDetail,
+    forcedProjectId: lockedProjectId,
   });
   return { ...fallback, elapsedMs, attemptCount: totalAttempts };
 }

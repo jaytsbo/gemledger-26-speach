@@ -2,7 +2,7 @@
   "expo": {
     "name": "GemLedger-26",
     "slug": "gemledger-26",
-    "version": "2.2.4",
+    "version": "2.2.5",
     "orientation": "portrait",
     "scheme": "gemledger",
     "userInterfaceStyle": "automatic",
@@ -17,7 +17,7 @@
     },
     "android": {
       "package": "com.gemledger.app",
-      "versionCode": 18,
+      "versionCode": 19,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.READ_MEDIA_IMAGES",

@@ -41,6 +41,7 @@ export interface AiComposerBarProps {
   onStartVoice: () => void;
   onCancelVoice: () => void;
   onFinishVoice: () => void;
+  placeholder?: string;
 }
 
 const AiComposerBarInner = forwardRef<AiComposerBarHandle, AiComposerBarProps>(
@@ -61,6 +62,7 @@ const AiComposerBarInner = forwardRef<AiComposerBarHandle, AiComposerBarProps>(
       onStartVoice,
       onCancelVoice,
       onFinishVoice,
+      placeholder,
     },
     ref,
   ) {
@@ -254,7 +256,7 @@ const AiComposerBarInner = forwardRef<AiComposerBarHandle, AiComposerBarProps>(
           value={inputText}
           onChangeText={applyText}
           editable={!isInputDisabled}
-          placeholder="輸入消費描述，如：東京拉麵 1080 JPY 現金"
+          placeholder={placeholder || '輸入消費描述，如：東京拉麵 1080 JPY 現金'}
           placeholderTextColor={colors.textMuted}
           multiline
           maxLength={500}

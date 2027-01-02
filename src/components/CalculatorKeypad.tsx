@@ -119,7 +119,7 @@ export function CalculatorKeypad({
   accentColor,
   disabled = false,
 }: CalculatorKeypadProps) {
-  const { colors } = useAppTheme();
+  const { colors, isFintech, radius } = useAppTheme();
   const equalsBg = accentColor || colors.primary;
 
   const handleKeyPress = useCallback(
@@ -208,9 +208,18 @@ export function CalculatorKeypad({
   );
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
+    <View
+      style={[
+        styles.container,
+        isFintech && styles.fintechContainer,
+        {
+          backgroundColor: colors.surface,
+          borderTopColor: isFintech ? colors.divider : colors.border,
+        },
+      ]}
+    >
       {KEY_ROWS.map((row, rowIdx) => (
-        <View key={rowIdx} style={styles.row}>
+        <View key={rowIdx} style={[styles.row, isFintech && styles.fintechRow]}>
           {row.map((item) => {
             const isEquals = item.kind === 'equals';
             const isOperator = item.kind === 'operator';
@@ -221,14 +230,22 @@ export function CalculatorKeypad({
               : isOperator
                 ? colors.accentBg
                 : isAction
-                  ? colors.surfaceElevated
-                  : colors.card;
+                  ? isFintech
+                    ? colors.inputBg
+                    : colors.surfaceElevated
+                  : isFintech
+                    ? colors.surfaceElevated
+                    : colors.card;
 
             const borderColor = isEquals
               ? equalsBg
               : isOperator
-                ? colors.accent
-                : colors.cardBorder;
+                ? isFintech
+                  ? colors.accentGlow
+                  : colors.accent
+                : isFintech
+                  ? colors.border
+                  : colors.cardBorder;
 
             const textColor = isEquals
               ? equalsBg === colors.primary
@@ -251,6 +268,7 @@ export function CalculatorKeypad({
                 accessibilityLabel={item.label}
                 style={[
                   styles.keyButton,
+                  isFintech && [styles.fintechKeyButton, { borderRadius: radius.md }],
                   {
                     backgroundColor: bg,
                     borderColor,
@@ -264,6 +282,7 @@ export function CalculatorKeypad({
                   <Text
                     style={[
                       styles.keyText,
+                      isFintech && styles.fintechKeyText,
                       {
                         color: textColor,
                         fontWeight: isEquals || isOperator ? '700' : '600',
@@ -290,9 +309,18 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     gap: 8,
   },
+  fintechContainer: {
+    paddingHorizontal: 10,
+    paddingTop: 6,
+    paddingBottom: 8,
+    gap: 6,
+  },
   row: {
     flexDirection: 'row',
     gap: 8,
+  },
+  fintechRow: {
+    gap: 6,
   },
   keyButton: {
     flex: 1,
@@ -302,9 +330,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  fintechKeyButton: {
+    height: 46,
+  },
   keyText: {
     fontSize: 20,
     fontFamily: MONO_FONT,
+    fontVariant: ['tabular-nums'],
+  },
+  fintechKeyText: {
+    fontSize: 19,
+    fontFamily: undefined,
     fontVariant: ['tabular-nums'],
   },
 });

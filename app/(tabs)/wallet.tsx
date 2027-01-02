@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   RefreshControl,
@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AlertTriangle, X } from 'lucide-react-native';
+import { AlertTriangle, Info, X } from 'lucide-react-native';
 import Svg, {
   Circle,
   Defs,
@@ -42,7 +42,7 @@ function normalizeDisplayBalance(balance: number, currency: string): number {
 
 export default function WalletScreen() {
   const router = useRouter();
-  const { colors, isDark, isChiikawa, radius } = useAppTheme();
+  const { colors, isDark, isFintech, isChiikawa, radius } = useAppTheme();
 
   const transactions = useLedgerStore((s) => s.transactions);
   const settings = useLedgerStore((s) => s.settings);
@@ -72,6 +72,46 @@ export default function WalletScreen() {
       ),
     [accountStats, baseCurrency],
   );
+
+  const {
+    totalNetWorth,
+    positiveAccountCount,
+    assetAccounts,
+    negativeAccounts,
+    totalLiability,
+  } = useMemo(() => {
+    let netWorthSum = 0;
+    let liabilitySum = 0;
+    let posCount = 0;
+    const assets: AccountStat[] = [];
+    const liabilities: AccountStat[] = [];
+
+    for (const item of accountStats) {
+      const displayBal = normalizeDisplayBalance(item.balance, baseCurrency);
+      netWorthSum += item.balance;
+      if (displayBal < 0) {
+        liabilitySum += item.balance;
+        liabilities.push(item);
+      } else {
+        if (displayBal > 0) posCount += 1;
+        assets.push(item);
+      }
+    }
+
+    return {
+      totalNetWorth: normalizeDisplayBalance(netWorthSum, baseCurrency),
+      positiveAccountCount: posCount,
+      assetAccounts: assets,
+      negativeAccounts: liabilities,
+      totalLiability: normalizeDisplayBalance(liabilitySum, baseCurrency),
+    };
+  }, [accountStats, baseCurrency]);
+
+  useEffect(() => {
+    console.log(
+      `[WalletScreen/summary] Computed - total=${accountStats.length}, positive=${positiveAccountCount}, liability=${negativeAccounts.length}, netWorth=${totalNetWorth}, base=${baseCurrency}`,
+    );
+  }, [accountStats.length, positiveAccountCount, negativeAccounts.length, totalNetWorth, baseCurrency]);
 
   const handlePressAccount = useCallback(
     (account: string) => {
@@ -134,12 +174,17 @@ export default function WalletScreen() {
                 {
                   backgroundColor: colors.primary,
                   shadowColor: colors.primary,
-                  shadowOpacity: isChiikawa ? 0 : 0.5,
+                  shadowOpacity: isChiikawa || isFintech ? 0 : 0.5,
                   borderRadius: isChiikawa ? 3 : 2,
                 },
               ]}
             />
-            <Text style={[styles.pageTitle, { color: colors.text }]}>
+            <Text
+              style={[
+                styles.pageTitle,
+                { color: colors.text, fontFamily: isFintech ? undefined : MONO_FONT },
+              ]}
+            >
               帳戶錢包
             </Text>
           </View>
@@ -173,19 +218,114 @@ export default function WalletScreen() {
               borderRadius: radius.card,
               borderWidth: isChiikawa ? 1.5 : 1,
               shadowColor: colors.shadow,
-              shadowOpacity: isDark ? 0.35 : (isChiikawa ? 0.09 : 0.08),
-              shadowRadius: isChiikawa ? 14 : 10,
+              shadowOpacity: isFintech
+                ? (isDark ? 0.16 : 0.05)
+                : isDark
+                  ? 0.35
+                  : (isChiikawa ? 0.09 : 0.08),
+              shadowRadius: isFintech ? 8 : (isChiikawa ? 14 : 10),
+              elevation: isFintech ? 2 : 3,
             },
           ]}
         >
-          <HudReticle variant="primary" />
+          {!isFintech ? <HudReticle variant="primary" /> : null}
+
+          <View style={styles.netWorthHeader}>
+            <View style={styles.netWorthLabelRow}>
+              <Text style={[styles.netWorthLabel, { color: colors.textSecondary }]}>
+                總淨資產
+              </Text>
+              <View
+                style={[
+                  styles.currencyBadge,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderColor: colors.cardBorder,
+                    borderRadius: isChiikawa ? 999 : 6,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.currencyBadgeText,
+                    {
+                      color: colors.textSecondary,
+                      fontFamily: isFintech ? undefined : MONO_FONT,
+                    },
+                  ]}
+                >
+                  {baseCurrency}
+                </Text>
+              </View>
+            </View>
+            <Text
+              style={[
+                styles.netWorthValue,
+                {
+                  color: totalNetWorth < 0 ? colors.expense : colors.text,
+                  fontFamily: isFintech ? undefined : MONO_FONT,
+                },
+              ]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+            >
+              {formatMoney(totalNetWorth, baseCurrency, true)}
+            </Text>
+            <View style={styles.accountCountRow}>
+              <Text
+                style={[
+                  styles.accountCountText,
+                  {
+                    color: colors.textSecondary,
+                    fontFamily: isFintech ? undefined : MONO_FONT,
+                  },
+                ]}
+              >
+                {positiveAccountCount} 個正資產帳戶
+              </Text>
+              {negativeAccounts.length > 0 ? (
+                <>
+                  <Text style={[styles.accountCountSep, { color: colors.textMuted }]}>·</Text>
+                  <Text
+                    style={[
+                      styles.accountCountText,
+                      {
+                        color: colors.expense,
+                        fontFamily: isFintech ? undefined : MONO_FONT,
+                      },
+                    ]}
+                  >
+                    {negativeAccounts.length} 個待付 / 負債
+                  </Text>
+                </>
+              ) : null}
+            </View>
+          </View>
+
+          <View style={[styles.cardDivider, { backgroundColor: colors.divider }]} />
 
           <View style={styles.summaryTopRow}>
-            <Text style={[styles.distributionTitle, { color: colors.text }]}>
+            <Text
+              style={[
+                styles.distributionTitle,
+                {
+                  color: colors.text,
+                  fontFamily: isFintech ? undefined : MONO_FONT,
+                },
+              ]}
+            >
               資產分佈
             </Text>
-            <Text style={[styles.distributionSubtitle, { color: colors.textSecondary }]}>
-              {positiveAccounts.length} 個正資產帳戶 · {baseCurrency}
+            <Text
+              style={[
+                styles.distributionSubtitle,
+                {
+                  color: colors.textSecondary,
+                  fontFamily: isFintech ? undefined : MONO_FONT,
+                },
+              ]}
+            >
+              {positiveAccounts.length} 項佔比
             </Text>
           </View>
 
@@ -194,9 +334,10 @@ export default function WalletScreen() {
               styles.distributionTrack,
               {
                 backgroundColor: colors.surfaceElevated,
-                borderColor: colors.cardBorder,
-                borderRadius: isChiikawa ? 999 : 3,
-                height: isChiikawa ? 12 : 10,
+                borderColor: isFintech ? 'transparent' : colors.cardBorder,
+                borderWidth: isFintech ? 0 : 1,
+                borderRadius: isFintech || isChiikawa ? 999 : 3,
+                height: isFintech ? 8 : isChiikawa ? 12 : 10,
               },
             ]}
           >
@@ -213,7 +354,7 @@ export default function WalletScreen() {
                         flexShrink: 1,
                         flexBasis: 0,
                         backgroundColor: segColor,
-                        borderRadius: isChiikawa ? 999 : 0,
+                        borderRadius: isFintech || isChiikawa ? 999 : 0,
                       },
                     ]}
                   />
@@ -233,7 +374,7 @@ export default function WalletScreen() {
                         styles.legendDot,
                         {
                           backgroundColor: segColor,
-                          borderRadius: isChiikawa ? 999 : 1.5,
+                          borderRadius: isFintech || isChiikawa ? 999 : 1.5,
                         },
                       ]}
                     />
@@ -243,7 +384,15 @@ export default function WalletScreen() {
                     >
                       {item.account}
                     </Text>
-                    <Text style={[styles.legendPct, { color: colors.textMuted }]}>
+                    <Text
+                      style={[
+                        styles.legendPct,
+                        {
+                          color: colors.textMuted,
+                          fontFamily: isFintech ? undefined : MONO_FONT,
+                        },
+                      ]}
+                    >
                       {item.sharePercentage.toFixed(1)}%
                     </Text>
                   </View>
@@ -251,7 +400,15 @@ export default function WalletScreen() {
               })}
             </View>
           ) : (
-            <Text style={[styles.emptyDistributionText, { color: colors.textMuted }]}>
+            <Text
+              style={[
+                styles.emptyDistributionText,
+                {
+                  color: colors.textMuted,
+                  fontFamily: isFintech ? undefined : MONO_FONT,
+                },
+              ]}
+            >
               尚無正資產分佈紀錄
             </Text>
           )}
@@ -259,16 +416,94 @@ export default function WalletScreen() {
 
         {/* Account Asset Pods Deck */}
         <View style={styles.deckContainer}>
-          {accountStats.map((item, index) => (
-            <AccountDeckCard
-              key={item.account}
-              item={item}
-              index={index}
-              baseCurrency={baseCurrency}
-              customIcon={settings.accountIcons?.[item.account]}
-              onPressAccount={handlePressAccount}
-            />
-          ))}
+          {isFintech ? (
+            <>
+              {assetAccounts.map((item, index) => (
+                <AccountDeckCard
+                  key={item.account}
+                  item={item}
+                  index={index}
+                  baseCurrency={baseCurrency}
+                  customIcon={settings.accountIcons?.[item.account]}
+                  onPressAccount={handlePressAccount}
+                />
+              ))}
+
+              {negativeAccounts.length > 0 ? (
+                <>
+                  <View
+                    style={[
+                      styles.liabilitySectionHeader,
+                      assetAccounts.length === 0 ? styles.liabilitySectionHeaderFirst : null,
+                      { borderBottomColor: colors.divider },
+                    ]}
+                  >
+                    <View style={styles.liabilityTitleRow}>
+                      <View
+                        style={[
+                          styles.liabilityDot,
+                          { backgroundColor: colors.expense },
+                        ]}
+                      />
+                      <Text
+                        style={[styles.liabilitySectionTitle, { color: colors.textSecondary }]}
+                      >
+                        待付 / 負債
+                      </Text>
+                      <View
+                        style={[
+                          styles.liabilityCountPill,
+                          {
+                            backgroundColor: colors.expenseBg,
+                            borderColor: `${colors.expense}33`,
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.liabilityCountText, { color: colors.expense }]}>
+                          {negativeAccounts.length}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text
+                      style={[styles.liabilityTotalText, { color: colors.expense }]}
+                      numberOfLines={1}
+                    >
+                      {formatMoney(totalLiability, baseCurrency, true)}
+                    </Text>
+                  </View>
+
+                  {negativeAccounts.map((item, index) => (
+                    <AccountDeckCard
+                      key={item.account}
+                      item={item}
+                      index={index}
+                      baseCurrency={baseCurrency}
+                      customIcon={settings.accountIcons?.[item.account]}
+                      onPressAccount={handlePressAccount}
+                    />
+                  ))}
+                </>
+              ) : null}
+            </>
+          ) : (
+            accountStats.map((item, index) => (
+              <AccountDeckCard
+                key={item.account}
+                item={item}
+                index={index}
+                baseCurrency={baseCurrency}
+                customIcon={settings.accountIcons?.[item.account]}
+                onPressAccount={handlePressAccount}
+              />
+            ))
+          )}
+        </View>
+
+        <View style={styles.footerNoteRow}>
+          <Info size={13} color={colors.textMuted} strokeWidth={2} />
+          <Text style={[styles.footerNoteText, { color: colors.textMuted }]}>
+            代墊未收回餘額已計入對應帳戶實際現金流
+          </Text>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -290,13 +525,14 @@ function AccountDeckCard({
   customIcon,
   onPressAccount,
 }: AccountDeckCardProps) {
-  const { colors, isDark, isChiikawa, radius } = useAppTheme();
+  const { colors, isDark, isFintech, isChiikawa, radius } = useAppTheme();
   const meta = getAccountMeta(item.account);
 
   const displayBalance = normalizeDisplayBalance(item.balance, baseCurrency);
   const isNegative = displayBalance < 0;
   const accentColor = isNegative ? colors.expense : colors.income;
   const accentBgColor = isNegative ? colors.expenseBg : colors.incomeBg;
+  const leftAccentColor = isNegative ? colors.expense : meta.color;
   const barWidthPct = isNegative
     ? 100
     : Math.min(100, Math.max(item.sharePercentage, displayBalance > 0 ? 4 : 0));
@@ -318,14 +554,19 @@ function AccountDeckCard({
           borderRadius: radius.card,
           borderWidth: isChiikawa ? 1.5 : 1,
           shadowColor: colors.shadow,
-          shadowOpacity: isDark ? 0.36 : (isChiikawa ? 0.09 : 0.08),
-          shadowRadius: isChiikawa ? 14 : 10,
-          marginTop: index === 0 ? 0 : 12,
+          shadowOpacity: isFintech
+            ? (isDark ? 0.16 : 0.05)
+            : isDark
+              ? 0.36
+              : (isChiikawa ? 0.09 : 0.08),
+          shadowRadius: isFintech ? 6 : (isChiikawa ? 14 : 10),
+          elevation: isFintech ? 2 : 3,
+          marginTop: index === 0 ? 0 : (isFintech ? 10 : 12),
         },
       ]}
       accessibilityLabel={`檢視 ${item.account} 交易明細，餘額 ${formatMoney(displayBalance, baseCurrency)}`}
     >
-      {/* Clipped Subtle Account Gradient & Top Accent Strip */}
+      {/* Clipped Background Accent */}
       <View
         style={[
           StyleSheet.absoluteFill,
@@ -334,26 +575,44 @@ function AccountDeckCard({
         ]}
         pointerEvents="none"
       >
-        <Svg width="100%" height="100%" preserveAspectRatio="none">
-          <Defs>
-            <LinearGradient id={linearGradId} x1="0%" y1="0%" x2="100%" y2="100%">
-              <Stop offset="0%" stopColor={meta.color} stopOpacity={0.14} />
-              <Stop offset="65%" stopColor={meta.color} stopOpacity={0} />
-            </LinearGradient>
-            <RadialGradient id={radialGradId} cx="50%" cy="50%" r="50%">
-              <Stop offset="0%" stopColor={meta.color} stopOpacity={0.16} />
-              <Stop offset="100%" stopColor={meta.color} stopOpacity={0} />
-            </RadialGradient>
-          </Defs>
-          <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${linearGradId})`} />
-          <Circle cx="92%" cy="18%" r="92" fill={`url(#${radialGradId})`} />
-        </Svg>
-        <View style={[styles.cardAccentStrip, { backgroundColor: meta.color }]} />
+        {isFintech ? (
+          <View
+            style={[
+              styles.cardLeftAccentBar,
+              { backgroundColor: leftAccentColor },
+            ]}
+          />
+        ) : (
+          <>
+            <Svg width="100%" height="100%" preserveAspectRatio="none">
+              <Defs>
+                <LinearGradient id={linearGradId} x1="0%" y1="0%" x2="100%" y2="100%">
+                  <Stop offset="0%" stopColor={meta.color} stopOpacity={0.14} />
+                  <Stop offset="65%" stopColor={meta.color} stopOpacity={0} />
+                </LinearGradient>
+                <RadialGradient id={radialGradId} cx="50%" cy="50%" r="50%">
+                  <Stop offset="0%" stopColor={meta.color} stopOpacity={0.16} />
+                  <Stop offset="100%" stopColor={meta.color} stopOpacity={0} />
+                </RadialGradient>
+              </Defs>
+              <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${linearGradId})`} />
+              <Circle cx="92%" cy="18%" r="92" fill={`url(#${radialGradId})`} />
+            </Svg>
+            <View style={[styles.cardAccentStrip, { backgroundColor: meta.color }]} />
+          </>
+        )}
       </View>
 
-      <HudReticle color={isNegative ? colors.expense : colors.primary} />
+      {!isFintech ? (
+        <HudReticle color={isNegative ? colors.expense : colors.primary} />
+      ) : null}
 
-      <View style={styles.cardBody}>
+      <View
+        style={[
+          styles.cardBody,
+          isFintech ? styles.cardBodyFintech : null,
+        ]}
+      >
         <View style={styles.cardTopRow}>
           <View style={styles.cardIdentity}>
             <View
@@ -361,8 +620,8 @@ function AccountDeckCard({
                 styles.accountIconBox,
                 {
                   backgroundColor: meta.bgColor,
-                  borderColor: `${meta.color}55`,
-                  borderRadius: isChiikawa ? 14 : HUD_RADIUS,
+                  borderColor: isFintech ? `${leftAccentColor}33` : `${meta.color}55`,
+                  borderRadius: isChiikawa ? 14 : (isFintech ? 10 : HUD_RADIUS),
                 },
               ]}
             >
@@ -385,7 +644,13 @@ function AccountDeckCard({
 
           <View style={styles.cardBalanceCol}>
             <Text
-              style={[styles.cardBalance, { color: accentColor }]}
+              style={[
+                styles.cardBalance,
+                {
+                  color: accentColor,
+                  fontFamily: isFintech ? undefined : MONO_FONT,
+                },
+              ]}
               numberOfLines={1}
             >
               {formatMoney(displayBalance, baseCurrency, true)}
@@ -395,12 +660,20 @@ function AccountDeckCard({
                 styles.statusPill,
                 {
                   backgroundColor: accentBgColor,
-                  borderColor: `${accentColor}55`,
-                  borderRadius: isChiikawa ? 999 : 4,
+                  borderColor: isFintech ? `${accentColor}38` : `${accentColor}55`,
+                  borderRadius: isChiikawa ? 999 : (isFintech ? 6 : 4),
                 },
               ]}
             >
-              <Text style={[styles.statusPillText, { color: accentColor }]}>
+              <Text
+                style={[
+                  styles.statusPillText,
+                  {
+                    color: accentColor,
+                    fontFamily: isFintech ? undefined : MONO_FONT,
+                  },
+                ]}
+              >
                 {isNegative ? '待付' : `${item.sharePercentage.toFixed(1)}%`}
               </Text>
             </View>
@@ -413,8 +686,8 @@ function AccountDeckCard({
             styles.shareTrack,
             {
               backgroundColor: colors.surfaceElevated,
-              borderRadius: isChiikawa ? 999 : 2,
-              height: isChiikawa ? 7 : 5,
+              borderRadius: isFintech || isChiikawa ? 999 : 2,
+              height: isFintech ? 4 : isChiikawa ? 7 : 5,
             },
           ]}
         >
@@ -424,7 +697,7 @@ function AccountDeckCard({
               {
                 width: `${barWidthPct}%`,
                 backgroundColor: accentColor,
-                borderRadius: isChiikawa ? 999 : 2,
+                borderRadius: isFintech || isChiikawa ? 999 : 2,
               },
             ]}
           />
@@ -494,6 +767,57 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     elevation: 3,
   },
+  netWorthHeader: {
+    gap: 4,
+  },
+  netWorthLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  netWorthLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+  },
+  currencyBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderWidth: 1,
+  },
+  currencyBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+  },
+  netWorthValue: {
+    fontSize: 28,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+    fontVariant: ['tabular-nums'],
+    marginTop: 2,
+  },
+  accountCountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 2,
+  },
+  accountCountText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  accountCountSep: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  cardDivider: {
+    height: StyleSheet.hairlineWidth,
+    width: '100%',
+  },
   summaryTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -555,6 +879,51 @@ const styles = StyleSheet.create({
   deckContainer: {
     paddingBottom: 6,
   },
+  liabilitySectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginTop: 20,
+    marginBottom: 10,
+    paddingBottom: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  liabilitySectionHeaderFirst: {
+    marginTop: 0,
+  },
+  liabilityTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  liabilityDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 999,
+  },
+  liabilitySectionTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+  },
+  liabilityCountPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  liabilityCountText: {
+    fontSize: 10,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  liabilityTotalText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    textAlign: 'right',
+  },
   walletCard: {
     position: 'relative',
     borderRadius: HUD_RADIUS_LG,
@@ -565,6 +934,13 @@ const styles = StyleSheet.create({
   cardBgClip: {
     borderRadius: HUD_RADIUS_LG,
     overflow: 'hidden',
+  },
+  cardLeftAccentBar: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    width: 3,
   },
   cardAccentStrip: {
     position: 'absolute',
@@ -577,6 +953,10 @@ const styles = StyleSheet.create({
     padding: 14,
     paddingTop: 15,
     gap: 10,
+  },
+  cardBodyFintech: {
+    paddingTop: 14,
+    paddingLeft: 17,
   },
   cardTopRow: {
     flexDirection: 'row',
@@ -618,6 +998,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
+    textAlign: 'right',
   },
   statusPill: {
     paddingHorizontal: 7,
@@ -640,5 +1021,18 @@ const styles = StyleSheet.create({
   shareFill: {
     height: '100%',
     borderRadius: 2,
+  },
+  footerNoteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingTop: 4,
+    paddingBottom: 4,
+  },
+  footerNoteText: {
+    fontSize: 11.5,
+    fontWeight: '500',
+    letterSpacing: 0.1,
   },
 });

@@ -26,11 +26,14 @@ import { isExcludedFlowTransaction } from '@/utils/analytics';
 import { convertCurrency, formatMoney } from '@/utils/currency';
 import { normalizeTags } from '@/utils/reimbursement';
 
+export type GroupedCardPosition = 'single' | 'first' | 'middle' | 'last';
+
 interface TransactionCardProps {
   transaction: Transaction;
   baseCurrency: CurrencyCode | string;
   exchangeRates?: ExchangeRates;
   showDate?: boolean;
+  groupedPosition?: GroupedCardPosition;
 }
 
 function withAlphaBorder(color: string, alphaHex: string): string {
@@ -42,6 +45,7 @@ function TransactionCardImpl({
   baseCurrency,
   exchangeRates,
   showDate = false,
+  groupedPosition,
 }: TransactionCardProps) {
   const router = useRouter();
   const {
@@ -223,6 +227,43 @@ function TransactionCardImpl({
       : 'rgba(109, 40, 217, 0.35)'
     : colors.cardBorder;
 
+  const isGrouped = Boolean(groupedPosition);
+  const groupedStyle = isGrouped
+    ? {
+        borderTopLeftRadius:
+          groupedPosition === 'single' || groupedPosition === 'first' ? radius.card : 0,
+        borderTopRightRadius:
+          groupedPosition === 'single' || groupedPosition === 'first' ? radius.card : 0,
+        borderBottomLeftRadius:
+          groupedPosition === 'single' || groupedPosition === 'last' ? radius.card : 0,
+        borderBottomRightRadius:
+          groupedPosition === 'single' || groupedPosition === 'last' ? radius.card : 0,
+        borderTopWidth:
+          groupedPosition === 'middle' || groupedPosition === 'last' ? 0 : borderWidth,
+        borderBottomWidth:
+          groupedPosition === 'first' || groupedPosition === 'middle'
+            ? StyleSheet.hairlineWidth
+            : borderWidth,
+        borderBottomColor:
+          groupedPosition === 'first' || groupedPosition === 'middle'
+            ? colors.divider
+            : cardBorderColor,
+        shadowOpacity: 0,
+        elevation: 0,
+      }
+    : undefined;
+
+  const hudCorners: 'all' | 'top' | 'bottom' | null =
+    !showHudReticle
+      ? null
+      : !groupedPosition || groupedPosition === 'single'
+        ? 'all'
+        : groupedPosition === 'first'
+          ? 'top'
+          : groupedPosition === 'last'
+            ? 'bottom'
+            : null;
+
   return (
     <>
       <SpringPressable
@@ -252,6 +293,7 @@ function TransactionCardImpl({
             shadowOffset: { width: 0, height: isFintech ? 2 : isChiikawa ? 5 : 4 },
             elevation: isFintech ? (isDark ? 2 : 1) : isChiikawa ? (isDark ? 4 : 3) : isDark ? 4 : 2,
           },
+          groupedStyle,
         ]}
         accessibilityRole="button"
         accessibilityLabel={`${transaction.name} ${formattedOrig}`}
@@ -283,7 +325,9 @@ function TransactionCardImpl({
           </>
         ) : null}
 
-        {showHudReticle ? <HudReticle variant="accent" size={HUD_RETICLE_SIZE} /> : null}
+        {hudCorners ? (
+          <HudReticle variant="accent" size={HUD_RETICLE_SIZE} corners={hudCorners} />
+        ) : null}
 
         {/* Left: Category badge */}
         <View
@@ -892,6 +936,7 @@ function areTransactionCardPropsEqual(
 ): boolean {
   if (prev.baseCurrency !== next.baseCurrency) return false;
   if (prev.showDate !== next.showDate) return false;
+  if (prev.groupedPosition !== next.groupedPosition) return false;
   if (prev.exchangeRates !== next.exchangeRates) {
     if (
       !prev.exchangeRates ||

@@ -71,7 +71,8 @@ function formatPaceSummary(summary: MonthlyBudgetSummary): string {
 }
 
 export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps) {
-  const { colors, isDark, isChiikawa, radius } = useAppTheme();
+  const { colors, isDark, isFintech, isCyberpunk, isChiikawa, showHudReticle, radius } =
+    useAppTheme();
   const companion = useLedgerStore((s) => s.settings.chiikawaCompanion);
   const isActive = useScreenActive();
   const [expanded, setExpanded] = useState(false);
@@ -102,7 +103,7 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
   const chevronAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    if (!isActive || isChiikawa) {
+    if (!isActive || !isCyberpunk) {
       breatheAnim.stopAnimation();
       breatheAnim.setValue(0);
       return;
@@ -128,7 +129,7 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
     return () => {
       loop.stop();
     };
-  }, [breatheAnim, isActive, isChiikawa]);
+  }, [breatheAnim, isActive, isCyberpunk]);
 
   useEffect(() => {
     Animated.timing(chevronAnim, {
@@ -150,10 +151,27 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
   });
 
   const statusColor = getStatusColor(summary.totalStatus, colors);
+  const heroStatusColor =
+    isFintech && !isDark
+      ? summary.totalStatus === 'over'
+        ? '#F87171'
+        : summary.totalStatus === 'warning'
+          ? '#FBBF24'
+          : '#34D399'
+      : statusColor;
+  const heroIncomeColor = isFintech
+    ? isDark
+      ? colors.income
+      : '#34D399'
+    : isChiikawa
+      ? colors.income
+      : '#00F59B';
   const isOver = summary.totalRemaining < 0;
   const fillPct = Math.min(100, Math.max(0, summary.totalPct));
   const paceTickPct =
-    summary.pace.pacePct !== null ? Math.min(100, Math.max(0, summary.pace.pacePct)) : null;
+    summary.pace.isCurrentMonth && summary.pace.pacePct !== null
+      ? Math.min(100, Math.max(0, summary.pace.pacePct))
+      : null;
 
   const handleToggleExpand = () => {
     if (Platform.OS !== 'web') {
@@ -193,11 +211,23 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
               shadowRadius: 14,
               elevation: 4,
             }
-          : {
-              backgroundColor: 'rgba(7, 25, 47, 0.72)',
-              borderColor: isOver ? 'rgba(255, 42, 133, 0.58)' : 'rgba(0, 240, 255, 0.52)',
-              shadowColor: isOver ? colors.expense : '#00F0FF',
-            },
+          : isFintech
+            ? {
+                backgroundColor: colors.card,
+                borderRadius: radius.card,
+                borderWidth: 1,
+                borderColor: isOver ? heroStatusColor : colors.cardBorder,
+                shadowColor: colors.shadow,
+                shadowOffset: { width: 0, height: 4 },
+                shadowOpacity: isDark ? 0.28 : 0.08,
+                shadowRadius: 12,
+                elevation: 3,
+              }
+            : {
+                backgroundColor: 'rgba(7, 25, 47, 0.72)',
+                borderColor: isOver ? 'rgba(255, 42, 133, 0.58)' : 'rgba(0, 240, 255, 0.52)',
+                shadowColor: isOver ? colors.expense : '#00F0FF',
+              },
         pressed && styles.cardPressed,
       ]}
     >
@@ -219,6 +249,19 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
               </LinearGradient>
             </Defs>
             <Rect x="0" y="0" width="100%" height="100%" fill="url(#budgetWarmWash)" />
+          </Svg>
+        </View>
+      ) : isFintech ? (
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          <Svg width="100%" height="100%" preserveAspectRatio="none">
+            <Defs>
+              <LinearGradient id="budgetFintechGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <Stop offset="0%" stopColor={colors.heroGradientStart} stopOpacity="1" />
+                <Stop offset="55%" stopColor={colors.heroGradientMid} stopOpacity="1" />
+                <Stop offset="100%" stopColor={colors.heroGradientEnd} stopOpacity="1" />
+              </LinearGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100%" height="100%" fill="url(#budgetFintechGrad)" />
           </Svg>
         </View>
       ) : (
@@ -296,7 +339,9 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
             </Svg>
           </View>
 
-          <HudReticle variant="primary" color={colors.primary} size={HUD_RETICLE_SIZE} />
+          {showHudReticle ? (
+            <HudReticle variant="primary" color={colors.primary} size={HUD_RETICLE_SIZE} />
+          ) : null}
         </>
       )}
 
@@ -307,7 +352,13 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
             styles.heroLabel,
             isChiikawa
               ? { color: isOver ? colors.expense : colors.primary, fontFamily: undefined }
-              : { color: isOver ? colors.expense : '#00F0FF' },
+              : isFintech
+                ? {
+                    color: isOver ? heroStatusColor : colors.heroSubText,
+                    fontFamily: undefined,
+                    letterSpacing: 0.2,
+                  }
+                : { color: isOver ? colors.expense : '#00F0FF' },
           ]}
         >
           {isOver ? '本月超支' : '本月剩餘'}
@@ -318,18 +369,18 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
             style={[
               styles.statusGlowDot,
               {
-                backgroundColor: statusColor,
-                shadowColor: statusColor,
-                shadowOpacity: isChiikawa ? 0 : 0.95,
-                elevation: isChiikawa ? 0 : 3,
+                backgroundColor: isFintech ? heroStatusColor : statusColor,
+                shadowColor: isCyberpunk ? statusColor : 'transparent',
+                shadowOpacity: isCyberpunk ? 0.95 : 0,
+                elevation: isCyberpunk ? 3 : 0,
               },
             ]}
           />
           <Text
             style={[
               styles.pctText,
-              { color: statusColor },
-              isChiikawa && { fontFamily: undefined },
+              { color: isFintech ? heroStatusColor : statusColor },
+              !isCyberpunk && { fontFamily: undefined },
             ]}
           >
             {Math.round(summary.totalPct)}%
@@ -337,7 +388,13 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
           <Animated.View style={{ transform: [{ rotate: chevronRotate }] }}>
             <ChevronDown
               size={16}
-              color={isChiikawa ? colors.textMuted : '#94A3B8'}
+              color={
+                isChiikawa
+                  ? colors.textMuted
+                  : isFintech
+                    ? colors.heroSubText
+                    : '#94A3B8'
+              }
               strokeWidth={2.2}
             />
           </Animated.View>
@@ -361,12 +418,18 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
                     fontSize: showMascot ? 30 : 34,
                     textShadowRadius: 0,
                   }
-                : {
-                    color: isOver ? colors.expense : '#F0F9FF',
-                    textShadowColor: isOver
-                      ? 'rgba(255, 42, 133, 0.45)'
-                      : 'rgba(0, 240, 255, 0.42)',
-                  },
+                : isFintech
+                  ? {
+                      color: isOver ? heroStatusColor : colors.heroText,
+                      fontFamily: undefined,
+                      textShadowRadius: 0,
+                    }
+                  : {
+                      color: isOver ? colors.expense : '#F0F9FF',
+                      textShadowColor: isOver
+                        ? 'rgba(255, 42, 133, 0.45)'
+                        : 'rgba(0, 240, 255, 0.42)',
+                    },
             ]}
             numberOfLines={1}
             adjustsFontSizeToFit
@@ -408,8 +471,10 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
             {
               backgroundColor: isChiikawa
                 ? colors.surfaceElevated
-                : 'rgba(255, 255, 255, 0.12)',
-              borderRadius: isChiikawa ? 999 : 5,
+                : isFintech
+                  ? 'rgba(255, 255, 255, 0.14)'
+                  : 'rgba(255, 255, 255, 0.12)',
+              borderRadius: isCyberpunk ? 5 : 999,
             },
           ]}
         >
@@ -418,10 +483,10 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
               styles.progressFill,
               {
                 width: `${fillPct}%`,
-                backgroundColor: statusColor,
-                shadowColor: statusColor,
-                shadowOpacity: isChiikawa ? 0 : 0.8,
-                borderRadius: isChiikawa ? 999 : 5,
+                backgroundColor: isFintech ? heroStatusColor : statusColor,
+                shadowColor: isCyberpunk ? statusColor : 'transparent',
+                shadowOpacity: isCyberpunk ? 0.8 : 0,
+                borderRadius: isCyberpunk ? 5 : 999,
               },
             ]}
           />
@@ -435,13 +500,67 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
                 left: `${paceTickPct}%`,
                 backgroundColor: isChiikawa
                   ? colors.text
-                  : 'rgba(240, 249, 255, 0.92)',
+                  : isFintech
+                    ? 'rgba(248, 250, 252, 0.92)'
+                    : 'rgba(240, 249, 255, 0.92)',
                 opacity: isChiikawa ? 0.5 : 1,
-                shadowColor: isChiikawa ? 'transparent' : '#00F0FF',
-                shadowOpacity: isChiikawa ? 0 : 0.9,
+                shadowColor: isCyberpunk ? '#00F0FF' : 'transparent',
+                shadowOpacity: isCyberpunk ? 0.9 : 0,
               },
             ]}
           />
+        ) : null}
+      </View>
+
+      {/* Subtle Exclusion Note & Time-Pace Reference Legend */}
+      <View style={styles.heroFootnoteRow}>
+        <Text
+          style={[
+            styles.heroFootnoteText,
+            {
+              color: isChiikawa
+                ? colors.textMuted
+                : isFintech
+                  ? colors.heroSubText
+                  : 'rgba(203, 213, 225, 0.78)',
+              opacity: isFintech ? 0.76 : 1,
+            },
+          ]}
+        >
+          不含代墊款與內部轉帳
+        </Text>
+        {paceTickPct !== null ? (
+          <View style={styles.paceLegendRow}>
+            <View
+              style={[
+                styles.paceLegendTick,
+                {
+                  backgroundColor: isChiikawa
+                    ? colors.text
+                    : isFintech
+                      ? 'rgba(248, 250, 252, 0.9)'
+                      : '#00F0FF',
+                  opacity: isChiikawa ? 0.55 : 0.9,
+                },
+              ]}
+            />
+            <Text
+              style={[
+                styles.heroFootnoteText,
+                styles.tabularText,
+                {
+                  color: isChiikawa
+                    ? colors.textMuted
+                    : isFintech
+                      ? colors.heroSubText
+                      : 'rgba(203, 213, 225, 0.82)',
+                  opacity: isFintech ? 0.82 : 1,
+                },
+              ]}
+            >
+              基準線 {summary.pace.pacePct}%
+            </Text>
+          </View>
         ) : null}
       </View>
 
@@ -454,7 +573,9 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
               {
                 backgroundColor: isChiikawa
                   ? colors.divider
-                  : 'rgba(0, 240, 255, 0.18)',
+                  : isFintech
+                    ? 'rgba(148, 163, 184, 0.22)'
+                    : 'rgba(0, 240, 255, 0.18)',
               },
             ]}
           />
@@ -469,16 +590,26 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
                       borderColor: colors.border,
                       borderRadius: radius.md,
                     }
-                  : {
-                      backgroundColor: 'rgba(15, 23, 42, 0.56)',
-                      borderColor: 'rgba(0, 240, 255, 0.22)',
-                    },
+                  : isFintech
+                    ? {
+                        backgroundColor: 'rgba(15, 23, 42, 0.48)',
+                        borderColor: 'rgba(148, 163, 184, 0.22)',
+                        borderRadius: radius.md,
+                      }
+                    : {
+                        backgroundColor: 'rgba(15, 23, 42, 0.56)',
+                        borderColor: 'rgba(0, 240, 255, 0.22)',
+                      },
               ]}
             >
               <Text
                 style={[
                   styles.tileLabel,
-                  isChiikawa && { color: colors.textMuted, fontFamily: undefined },
+                  isChiikawa
+                    ? { color: colors.textMuted, fontFamily: undefined }
+                    : isFintech
+                      ? { color: colors.heroSubText, fontFamily: undefined, opacity: 0.76 }
+                      : undefined,
                 ]}
               >
                 實支 / 上限
@@ -486,7 +617,11 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
               <Text
                 style={[
                   styles.tileValue,
-                  isChiikawa && { color: colors.text, fontFamily: undefined },
+                  isChiikawa
+                    ? { color: colors.text, fontFamily: undefined }
+                    : isFintech
+                      ? { color: colors.heroText, fontFamily: undefined }
+                      : undefined,
                 ]}
                 numberOfLines={1}
                 adjustsFontSizeToFit
@@ -496,7 +631,11 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
               <Text
                 style={[
                   styles.tileSubValue,
-                  isChiikawa && { color: colors.textMuted, fontFamily: undefined },
+                  isChiikawa
+                    ? { color: colors.textMuted, fontFamily: undefined }
+                    : isFintech
+                      ? { color: colors.heroSubText, fontFamily: undefined, opacity: 0.68 }
+                      : undefined,
                 ]}
                 numberOfLines={1}
               >
@@ -513,16 +652,26 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
                       borderColor: colors.border,
                       borderRadius: radius.md,
                     }
-                  : {
-                      backgroundColor: 'rgba(15, 23, 42, 0.56)',
-                      borderColor: 'rgba(0, 240, 255, 0.22)',
-                    },
+                  : isFintech
+                    ? {
+                        backgroundColor: 'rgba(15, 23, 42, 0.48)',
+                        borderColor: 'rgba(148, 163, 184, 0.22)',
+                        borderRadius: radius.md,
+                      }
+                    : {
+                        backgroundColor: 'rgba(15, 23, 42, 0.56)',
+                        borderColor: 'rgba(0, 240, 255, 0.22)',
+                      },
               ]}
             >
               <Text
                 style={[
                   styles.tileLabel,
-                  isChiikawa && { color: colors.textMuted, fontFamily: undefined },
+                  isChiikawa
+                    ? { color: colors.textMuted, fontFamily: undefined }
+                    : isFintech
+                      ? { color: colors.heroSubText, fontFamily: undefined, opacity: 0.76 }
+                      : undefined,
                 ]}
               >
                 日均可用
@@ -531,13 +680,9 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
                 style={[
                   styles.tileValue,
                   {
-                    color: isOver
-                      ? colors.expense
-                      : isChiikawa
-                        ? colors.income
-                        : '#00F59B',
+                    color: isOver ? (isFintech ? heroStatusColor : colors.expense) : heroIncomeColor,
                   },
-                  isChiikawa && { fontFamily: undefined },
+                  !isCyberpunk && { fontFamily: undefined },
                 ]}
                 numberOfLines={1}
                 adjustsFontSizeToFit
@@ -549,7 +694,11 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
               <Text
                 style={[
                   styles.tileSubValue,
-                  isChiikawa && { color: colors.textMuted, fontFamily: undefined },
+                  isChiikawa
+                    ? { color: colors.textMuted, fontFamily: undefined }
+                    : isFintech
+                      ? { color: colors.heroSubText, fontFamily: undefined, opacity: 0.68 }
+                      : undefined,
                 ]}
                 numberOfLines={1}
               >
@@ -568,16 +717,26 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
                       borderColor: colors.border,
                       borderRadius: radius.md,
                     }
-                  : {
-                      backgroundColor: 'rgba(15, 23, 42, 0.56)',
-                      borderColor: 'rgba(0, 240, 255, 0.22)',
-                    },
+                  : isFintech
+                    ? {
+                        backgroundColor: 'rgba(15, 23, 42, 0.48)',
+                        borderColor: 'rgba(148, 163, 184, 0.22)',
+                        borderRadius: radius.md,
+                      }
+                    : {
+                        backgroundColor: 'rgba(15, 23, 42, 0.56)',
+                        borderColor: 'rgba(0, 240, 255, 0.22)',
+                      },
               ]}
             >
               <Text
                 style={[
                   styles.tileLabel,
-                  isChiikawa && { color: colors.textMuted, fontFamily: undefined },
+                  isChiikawa
+                    ? { color: colors.textMuted, fontFamily: undefined }
+                    : isFintech
+                      ? { color: colors.heroSubText, fontFamily: undefined, opacity: 0.76 }
+                      : undefined,
                 ]}
               >
                 已分配類別
@@ -585,7 +744,11 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
               <Text
                 style={[
                   styles.tileValue,
-                  isChiikawa && { color: colors.text, fontFamily: undefined },
+                  isChiikawa
+                    ? { color: colors.text, fontFamily: undefined }
+                    : isFintech
+                      ? { color: colors.heroText, fontFamily: undefined }
+                      : undefined,
                 ]}
                 numberOfLines={1}
               >
@@ -594,7 +757,11 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
               <Text
                 style={[
                   styles.tileSubValue,
-                  isChiikawa && { color: colors.textMuted, fontFamily: undefined },
+                  isChiikawa
+                    ? { color: colors.textMuted, fontFamily: undefined }
+                    : isFintech
+                      ? { color: colors.heroSubText, fontFamily: undefined, opacity: 0.68 }
+                      : undefined,
                 ]}
                 numberOfLines={1}
               >
@@ -607,7 +774,11 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
             <Text
               style={[
                 styles.paceSummaryText,
-                isChiikawa && { color: colors.textSecondary, fontFamily: undefined },
+                isChiikawa
+                  ? { color: colors.textSecondary, fontFamily: undefined }
+                  : isFintech
+                    ? { color: colors.heroSubText, fontFamily: undefined, opacity: 0.88 }
+                    : undefined,
               ]}
               numberOfLines={1}
             >
@@ -628,15 +799,27 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
                       borderColor: colors.primaryGlow,
                       borderRadius: 999,
                     }
-                  : {
-                      backgroundColor: 'rgba(0, 240, 255, 0.12)',
-                      borderColor: 'rgba(0, 240, 255, 0.42)',
-                    },
+                  : isFintech
+                    ? {
+                        backgroundColor: 'rgba(16, 185, 129, 0.16)',
+                        borderColor: 'rgba(16, 185, 129, 0.45)',
+                        borderRadius: 999,
+                      }
+                    : {
+                        backgroundColor: 'rgba(0, 240, 255, 0.12)',
+                        borderColor: 'rgba(0, 240, 255, 0.42)',
+                      },
               ]}
             >
               <SlidersHorizontal
                 size={12}
-                color={isChiikawa ? colors.primary : '#00F0FF'}
+                color={
+                  isChiikawa
+                    ? colors.primary
+                    : isFintech
+                      ? heroIncomeColor
+                      : '#00F0FF'
+                }
                 strokeWidth={2.2}
               />
               <Text
@@ -644,7 +827,9 @@ export function BudgetHeroCard({ summary, onEditTotalCap }: BudgetHeroCardProps)
                   styles.editCapBtnText,
                   isChiikawa
                     ? { color: colors.primary, fontFamily: undefined }
-                    : { color: '#00F0FF' },
+                    : isFintech
+                      ? { color: heroIncomeColor, fontFamily: undefined }
+                      : { color: '#00F0FF' },
                 ]}
               >
                 調整總上限
@@ -777,6 +962,30 @@ const styles = StyleSheet.create({
     borderRadius: 1,
     shadowOffset: { width: 0, height: 0 },
     shadowRadius: 4,
+  },
+  heroFootnoteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 9,
+  },
+  heroFootnoteText: {
+    fontSize: 11,
+    fontWeight: '500',
+  },
+  tabularText: {
+    fontVariant: ['tabular-nums'],
+  },
+  paceLegendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  paceLegendTick: {
+    width: 2,
+    height: 10,
+    borderRadius: 1,
   },
   telemetryDrawer: {
     marginTop: 14,

@@ -19,8 +19,8 @@ const BASE_SETTINGS: CustomSettings = {
   ],
 };
 
-describe('AI Bookkeeping Phase B Support (Tags, Projects, Split, Reimbursement)', () => {
-  it('parses tags, resolves projectId by id/name, maps shared splitGroupKey across >=2 drafts, and marks pending reimbursement in callGeminiDirectWithKey', async () => {
+describe('AI Bookkeeping Phase B Support (Tags, Channel-Locked Projects, Split, Reimbursement)', () => {
+  it('parses tags, forces locked projectId across all drafts (ignoring model guesses), maps shared splitGroupKey across >=2 drafts, and marks pending reimbursement in callGeminiDirectWithKey', async () => {
     resetModelCapabilitiesCache();
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async () => {
@@ -86,7 +86,7 @@ describe('AI Bookkeeping Phase B Support (Tags, Projects, Split, Reimbursement)'
         '2026-12-30',
         '14:00',
         ['gemini-3.5-flash-lite'],
-        { retryDelayMs: 0 },
+        { retryDelayMs: 0, forcedProjectId: 'proj_jp' },
       );
 
       assert.equal(res.isFallback, undefined);
@@ -104,15 +104,16 @@ describe('AI Bookkeeping Phase B Support (Tags, Projects, Split, Reimbursement)'
       assert.equal(t2.reimbursementStatus, 'pending');
 
       assert.deepEqual(t3.tags, ['咖啡']);
-      assert.equal(t3.projectId, undefined);
+      // Channel lock overrides any model-supplied projectId (even archived)
+      assert.equal(t3.projectId, 'proj_jp');
       assert.equal(t3.splitGroupId, undefined);
     } finally {
       globalThis.fetch = originalFetch;
     }
   });
 
-  it('extracts #tags, matches active project, and marks pending reimbursement in fallbackParseTransaction (single)', () => {
-    const res = fallbackParseTransaction(
+  it('extracts #tags, ignores project auto-match in general channel, and honors forcedProjectId in fallbackParseTransaction (single)', () => {
+    const generalRes = fallbackParseTransaction(
       '居酒屋幫小明代墊 1200 LINE Pay #日本行 #晚餐',
       BASE_SETTINGS,
       '2026-12-30',
@@ -120,25 +121,34 @@ describe('AI Bookkeeping Phase B Support (Tags, Projects, Split, Reimbursement)'
       { code: 'KEY_MISSING' },
     );
 
-    assert.equal(res.isFallback, true);
-    assert.equal(res.parsedTransactions.length, 1);
-    const tx = res.parsedTransactions[0];
-    assert.equal(tx.amount, -1200);
-    assert.equal(tx.account, 'LINE Pay');
-    assert.equal(tx.category, '代墊款');
-    assert.equal(tx.reimbursementStatus, 'pending');
-    assert.deepEqual(tx.tags, ['日本行', '晚餐']);
-    assert.equal(tx.projectId, 'proj_jp');
-    assert.equal(tx.name.includes('#'), false);
+    assert.equal(generalRes.isFallback, true);
+    assert.equal(generalRes.parsedTransactions.length, 1);
+    const generalTx = generalRes.parsedTransactions[0];
+    assert.equal(generalTx.amount, -1200);
+    assert.equal(generalTx.account, 'LINE Pay');
+    assert.equal(generalTx.category, '代墊款');
+    assert.equal(generalTx.reimbursementStatus, 'pending');
+    assert.deepEqual(generalTx.tags, ['日本行', '晚餐']);
+    assert.equal(generalTx.projectId, undefined);
+    assert.equal(generalTx.name.includes('#'), false);
+
+    const lockedRes = fallbackParseTransaction(
+      '居酒屋幫小明代墊 1200 LINE Pay #晚餐',
+      BASE_SETTINGS,
+      '2026-12-30',
+      '19:00',
+      { code: 'KEY_MISSING', forcedProjectId: 'proj_jp' },
+    );
+    assert.equal(lockedRes.parsedTransactions[0].projectId, 'proj_jp');
   });
 
-  it('splits multi-clause fallback input into linked splitGroupId drafts with reimbursement pending', () => {
+  it('splits multi-clause fallback input into linked splitGroupId drafts stamped with forcedProjectId', () => {
     const res = fallbackParseTransaction(
       '全聯採買 1000，600 食、400 幫小明代墊 #日本行 LINE Pay',
       BASE_SETTINGS,
       '2026-12-30',
       '18:00',
-      { code: 'KEY_MISSING' },
+      { code: 'KEY_MISSING', forcedProjectId: 'proj_jp' },
     );
 
     assert.equal(res.isFallback, true);
