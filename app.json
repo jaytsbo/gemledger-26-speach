@@ -2,7 +2,8 @@
   "expo": {
     "name": "GemLedger-26",
     "slug": "gemledger-26",
-    "version": "2.2.6",
+    "version": "2.2.7",
+    "icon": "./assets/icon.png",
     "orientation": "portrait",
     "scheme": "gemledger",
     "userInterfaceStyle": "automatic",
@@ -17,7 +18,11 @@
     },
     "android": {
       "package": "com.gemledger.app",
-      "versionCode": 20,
+      "versionCode": 21,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#FCF1DF"
+      },
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.READ_MEDIA_IMAGES",
@@ -26,7 +31,8 @@
     },
     "web": {
       "bundler": "metro",
-      "output": "single"
+      "output": "single",
+      "favicon": "./assets/favicon.png"
     },
     "plugins": [
       "expo-router",
